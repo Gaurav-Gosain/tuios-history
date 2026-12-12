@@ -210,4 +210,33 @@ async function main() {
   S.startMs = performance.now() - t0;
   document.documentElement.dataset.ready = '1';
 }
+// When the tab comes back into view, look once for a newer deploy: a HEAD for
+// the page ETag, and only when it changed, the page itself, to see whether it
+// still loads this script. No polling while the tab is hidden.
+function watchDeploy() {
+  const me = [...document.scripts].map(s => s.getAttribute('src')).find(s => s && /app\.[0-9a-f]+\.js$/.test(s));
+  if (!me) return; // the dev server has no hashed bundle
+  let seen = null, last = 0, shown = false;
+  async function check() {
+    if (shown || document.visibilityState !== 'visible' || Date.now() - last < 60000) return;
+    last = Date.now();
+    try {
+      const head = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' });
+      const tag = head.headers.get('etag') || head.headers.get('last-modified');
+      if (tag && tag === seen) return;
+      seen = tag;
+      const page = await (await fetch(location.pathname, { cache: 'no-store' })).text();
+      if (page.includes(me)) return;
+      shown = true;
+      const note = document.createElement('div');
+      note.id = 'newver';
+      note.innerHTML = 'A new version of this page is available. <button type="button">reload</button>';
+      note.querySelector('button').onclick = () => location.reload();
+      document.body.appendChild(note);
+    } catch {}
+  }
+  document.addEventListener('visibilitychange', check);
+  addEventListener('focus', check);
+}
+watchDeploy();
 main().catch(err => { console.error(err); document.body.dataset.error = String(err && err.stack || err); document.body.classList.add('failed'); });

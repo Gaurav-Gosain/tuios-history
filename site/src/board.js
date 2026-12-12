@@ -130,6 +130,14 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
 
   // a small markdown reader for the deep pages: headings, lists, code,
   // bold and links, where a code: link points at the source on GitHub
+  // docs may be one URL or a list: one link each, named by the last part of its path
+  function docLinks(d) {
+    return [].concat(d || []).filter(Boolean).map(u => {
+      const url = /^https?:/.test(u) ? u : 'https://tuios.dev/docs/' + u;
+      const short = url.replace(/[#?].*$/, '').replace(/\/+$/, '').split('/').pop() || 'docs';
+      return '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(short) + '</a>';
+    }).join(', ');
+  }
   function md(src, refs) {
     const line = (p, sym) => (refs || []).find(r => r.path === p && (!sym || r.sym === sym))?.line;
     const inline = (s) => esc(s)
@@ -323,22 +331,23 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     if (tab === 'overview') {
       h += '<p class="lead">' + esc(dp?.what || s.plain) + '</p>';
       if (dp?.why) h += '<h4>why it exists</h4><p>' + esc(dp.why) + '</p>';
+      if (dp?.surfaces?.text) h += '<h4>where you meet it</h4><p>' + esc(dp.surfaces.text) + '</p>';
       if (s.runs) h += '<h4>how it runs</h4><p>' + esc(s.runs) + '</p>';
       if (s.dataflow) h += '<h4>what goes in and out</h4><p>' + esc(s.dataflow) + '</p>';
-      h += '<p class="muted">' + [s.n + ' features', s.since ? 'since ' + esc(s.since) : '', s.lib ? 'library <code>' + esc(s.lib) + '</code>' : '', s.docs ? '<a href="' + esc(s.docs) + '" target="_blank" rel="noopener">docs</a>' : ''].filter(Boolean).join(' &middot; ') + '</p>';
+      h += '<p class="muted">' + [s.n + ' features', s.since ? 'since ' + esc(s.since) : '', s.lib ? 'library <code>' + esc(s.lib) + '</code>' : '', [].concat(s.docs || []).length ? 'docs ' + docLinks(s.docs) : ''].filter(Boolean).join(' &middot; ') + '</p>';
       if (s.paths?.length) h += '<p class="muted">code: ' + s.paths.map(p => '<a href="' + GH + '/tree/' + esc(D.source.commit) + '/' + esc(p) + '" target="_blank" rel="noopener"><code>' + esc(p) + '</code></a>').join(' ') + '</p>';
-      if (dp?.glossary?.length) h += '<h4>words</h4><dl>' + dp.glossary.map(g => '<dt>' + esc(g.term) + '</dt><dd>' + esc(g.def) + '</dd>').join('') + '</dl>';
+      if (dp?.glossary?.length) h += '<h4>words</h4><dl>' + dp.glossary.map(g => '<dt>' + esc(g.term) + '</dt><dd>' + esc(g.text) + '</dd>').join('') + '</dl>';
     } else if (tab === 'how') {
       if (Array.isArray(dp?.how)) h += dp.how.map(sec => '<h4>' + esc(sec.title) + '</h4>' + md(sec.text, dp.refs)).join('');
       else if (dp?.how) h += md(dp.how, dp.refs);
       else h += '<p>' + esc(s.tech) + '</p>';
-      if (dp?.failure) h += '<h4>when it goes wrong</h4>' + md(dp.failure, dp.refs);
+      if (dp?.failure?.length) h += '<h4>when it goes wrong</h4>' + dp.failure.map(x => x.text ? md(x.text, dp.refs) : '<div class="fail"><p><b>' + esc(x.when) + '</b></p>' + (x.then ? md(x.then, dp.refs) : '') + (x.recover ? '<p class="muted">recovery: ' + esc(x.recover) + '</p>' : '') + '</div>').join('');
       if (s.keyFiles?.length) h += '<h4>key files</h4><ul>' + s.keyFiles.map(c => '<li>' + codeLink(c) + '</li>').join('') + '</ul>';
     } else if (tab === 'ties') h += tiesView(s, dp);
     else if (tab === 'features') h += featuresView(s);
     else if (tab === 'sequences') h += seqView(s, dp);
-    else if (tab === 'numbers') h += dp?.numbers?.length ? '<table class="nums">' + dp.numbers.map(x => '<tr><td>' + esc(x.what) + '</td><td><b>' + esc(x.value) + '</b></td></tr><tr class="how"><td colspan="2">' + esc(x.how) + '</td></tr>').join('') + '</table>' : '<p>binary size of its packages: <b>' + esc(typeof s.size === 'object' ? JSON.stringify(s.size) : s.size) + '</b></p>';
-    else if (tab === 'history') h += dp?.history?.length ? '<ol class="hist">' + dp.history.map(x => '<li><span class="muted">' + esc(x.date) + (x.release ? ' ' + esc(x.release) : '') + '</span> ' + esc(x.what) + (x.pr ? ' <a href="' + GH + '/pull/' + esc(x.pr) + '" target="_blank" rel="noopener">#' + esc(x.pr) + '</a>' : '') + '</li>').join('') + '</ol>' : '<p>since ' + esc(s.since) + '</p>';
+    else if (tab === 'numbers') h += dp?.numbers?.length ? '<table class="nums">' + dp.numbers.map(x => '<tr><td>' + esc(x.metric) + '</td><td><b>' + esc(x.value) + (x.unit ? ' ' + esc(x.unit) : '') + '</b></td></tr><tr class="how"><td colspan="2">' + esc(x.how) + '</td></tr>').join('') + '</table>' : '<p>binary size of its packages: <b>' + esc(typeof s.size === 'object' ? JSON.stringify(s.size) : s.size) + '</b></p>';
+    else if (tab === 'history') h += dp?.history?.length ? '<ol class="hist">' + dp.history.map(x => '<li><span class="muted">' + esc(x.date) + (x.release ? ' ' + esc(x.release) : '') + '</span> ' + esc(x.text) + (x.pr ? ' <a href="' + GH + '/pull/' + esc(x.pr) + '" target="_blank" rel="noopener">#' + esc(x.pr) + '</a>' : '') + '</li>').join('') + '</ol>' : '<p>since ' + esc(s.since) + '</p>';
     return h + '</div>';
   }
 
@@ -350,7 +359,7 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     if (f.flags?.length) h += '<p>flags: ' + f.flags.map(k => '<code>' + esc(typeof k === 'string' ? k : k.name || JSON.stringify(k)) + '</code>').join(' ') + '</p>';
     if (f.type || (f.default != null && f.default !== '')) h += '<p class="muted">' + (f.type ? 'type <code>' + esc(f.type) + '</code> ' : '') + (f.default != null && f.default !== '' ? 'default <code>' + esc(f.default) + '</code>' : '') + '</p>';
     if (f.code?.length) h += '<h4>code</h4><ul>' + f.code.map(c => '<li>' + codeLink(c) + '</li>').join('') + '</ul>';
-    if (f.docs) h += '<p><a href="' + esc(/^https?:/.test(f.docs) ? f.docs : 'https://tuios.dev/docs/' + f.docs) + '" target="_blank" rel="noopener">read the docs</a></p>';
+    if ([].concat(f.docs || []).length) h += '<p>read the docs: ' + docLinks(f.docs) + '</p>';
     const rel = (f.related || []).map(id => featById.get(id)).filter(Boolean);
     if (rel.length) h += '<h4>related</h4><p>' + rel.map(featLink).join(' &middot; ') + '</p>';
     return h;

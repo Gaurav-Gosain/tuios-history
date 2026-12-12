@@ -166,6 +166,8 @@ button.link:hover { text-decoration: underline; }
 #inside-body .back { color: var(--o0); margin-bottom: 6px; }
 #inside-body a { color: var(--sky); }
 #inside { transition: width 0.25s ease; }
+#newver { position: fixed; right: 16px; top: 56px; z-index: 50; padding: 6px 10px; background: var(--mantle); border: 1px solid var(--peach); color: var(--text); }
+#newver button { margin-left: 8px; }
 #inside.wide { width: min(760px, 52vw); }
 #inside.wide .in { max-height: calc(100vh - 150px); }
 #inside-body a.lnk { color: var(--text); text-decoration: none; }

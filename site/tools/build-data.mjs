@@ -66,6 +66,55 @@ if (fs.existsSync(inside)) {
     const py = 'import sys,json,yaml,glob,os\nout={}\nfor f in sorted(glob.glob(os.path.join(sys.argv[1],"*.yaml"))):\n  d=yaml.safe_load(open(f))\n  if isinstance(d,dict) and d.get("id"): out[d["id"]]=d\nprint(json.dumps(out,default=str))';
     yamlDeep = JSON.parse(execFileSync('python3', ['-c', py, deepDir], { encoding: 'utf8', maxBuffer: 64 << 20 }));
   }
+  // Deep pages come from two writers with drifting shapes. Bring every field to
+  // one shape the page knows, then check it: any field the page cannot render
+  // stops the build and names the file.
+  const sysIds = new Set(m.systems.map(s => s.id));
+  const deepErr = [];
+  const str = (v) => v == null ? v : v instanceof Date ? v.toISOString().slice(0, 10) : String(v);
+  function normDeep(id, d) {
+    const n = { ...d };
+    const list = (v) => v == null ? [] : Array.isArray(v) ? v : [v];
+    if (n.glossary) n.glossary = list(n.glossary).map(g => ({ term: g.term, text: g.text ?? g.def }));
+    if (n.numbers) n.numbers = list(n.numbers).map(x => ({ metric: x.metric ?? x.what, value: x.value, unit: x.unit, how: x.how, rev: x.rev }));
+    if (n.history) n.history = list(n.history).map(x => ({ date: str(x.date), release: x.release ?? x.version, pr: x.pr, text: x.text ?? x.what }));
+    if (n.failure != null) n.failure = typeof n.failure === 'string' ? [{ text: n.failure }] : list(n.failure);
+    if (n.ties) n.ties = list(n.ties).map(t => ({ to: t.to ?? t.system, dir: t.dir, mode: t.mode, over: list(t.over ?? t.via).map(String), why: t.why ?? t.text, critical: t.critical, code: t.code }));
+    return n;
+  }
+  function checkDeep(id, d) {
+    const at = (p, msg) => deepErr.push('deep/' + id + '.yaml: ' + p + ': ' + msg);
+    const T = { s: 'string', n: 'number', b: 'boolean', o: 'object', a: 'array', sn: 'string or number' };
+    const ok = (v, t) => t === 'a' ? Array.isArray(v) : t === 'o' ? v && typeof v === 'object' && !Array.isArray(v) : t === 'sn' ? ['string', 'number'].includes(typeof v) : typeof v === T[t];
+    // spec: key -> [type, required]
+    const obj = (p, v, spec) => {
+      if (!ok(v, 'o')) return at(p, 'expected an object, got ' + JSON.stringify(v)?.slice(0, 60));
+      for (const k of Object.keys(v)) if (!(k in spec)) at(p, 'unknown key "' + k + '"');
+      for (const [k, [t, req]] of Object.entries(spec)) {
+        if (v[k] == null || v[k] === '') { if (req) at(p, 'missing "' + k + '"'); continue; }
+        if (!ok(v[k], t)) at(p + '.' + k, 'expected ' + T[t]);
+      }
+    };
+    const arr = (k, spec, each) => { if (d[k] == null) return; if (!Array.isArray(d[k])) return at(k, 'expected a list'); d[k].forEach((x, i) => { obj(k + '[' + i + ']', x, spec); each?.(x, k + '[' + i + ']'); }); };
+    const code = { path: ['s', 1], line: ['n'], sym: ['s'] };
+    obj('top', d, { id: ['s', 1], rev: ['s'], what: ['s', 1], why: ['s'], how: ['sn'], refs: ['a'], ties: ['a'], surfaces: ['o'], numbers: ['a'], failure: ['a'], history: ['a'], glossary: ['a'], sequences: ['a'] });
+    if (Array.isArray(d.how)) d.how.forEach((x, i) => obj('how[' + i + ']', x, { title: ['s', 1], text: ['s', 1] }));
+    else if (d.how != null && typeof d.how !== 'string') at('how', 'expected text or a list of sections');
+    arr('refs', { path: ['s', 1], line: ['n'], sym: ['s'], why: ['s'] });
+    arr('ties', { to: ['s', 1], dir: ['s', 1], mode: ['s'], over: ['a'], why: ['s', 1], critical: ['b'], code: ['o'] }, (t, p) => { if (!sysIds.has(t.to)) at(p, 'unknown system "' + t.to + '"'); if (!['in', 'out', 'both'].includes(t.dir)) at(p, 'dir must be in, out or both'); if (t.code) obj(p + '.code', t.code, code); });
+    arr('numbers', { metric: ['s', 1], value: ['sn', 1], unit: ['s'], how: ['s', 1], rev: ['s'] });
+    arr('failure', { when: ['s'], then: ['s'], recover: ['s'], text: ['s'] }, (x, p) => { if (!x.when && !x.text) at(p, 'needs "when" or text'); });
+    arr('history', { date: ['s', 1], release: ['s'], pr: ['n'], text: ['s', 1] });
+    arr('glossary', { term: ['s', 1], text: ['s', 1] });
+    arr('sequences', { id: ['s', 1], title: ['s', 1], participants: ['a', 1], steps: ['a', 1] }, (q, p) => {
+      const ids = new Set();
+      (q.participants || []).forEach((x, i) => { obj(p + '.participants[' + i + ']', x, { id: ['s', 1], label: ['s', 1], system: ['s'] }); ids.add(x.id); if (x.system && !sysIds.has(x.system)) at(p + '.participants[' + i + ']', 'unknown system "' + x.system + '"'); });
+      (q.steps || []).forEach((x, i) => { const sp = p + '.steps[' + i + ']'; obj(sp, x, { from: ['s', 1], to: ['s', 1], msg: ['s', 1], note: ['s'], code: ['o'] }); if (!ids.has(x.from) || !ids.has(x.to)) at(sp, 'from or to is not a participant'); if (x.code) obj(sp + '.code', x.code, code); });
+    });
+    if (d.surfaces) obj('surfaces', d.surfaces, { commands: ['a'], config: ['a'], keys: ['a'], sidebar: ['a'], verbs: ['a'], features: ['a'], text: ['s'] });
+  }
+  for (const [id, d] of Object.entries(yamlDeep)) { yamlDeep[id] = normDeep(id, d); if (id !== yamlDeep[id].id || !sysIds.has(id)) deepErr.push('deep/' + id + '.yaml: id is not a system'); checkDeep(id, yamlDeep[id]); }
+  if (deepErr.length) { console.error(deepErr.join('\n') + '\n' + deepErr.length + ' deep page problems: fix them before the site builds.'); process.exit(1); }
   const deepOf = (s) => s.deep || (m.deep && m.deep[s.id]) || yamlDeep[s.id];
   fs.rmSync(path.join(out, 'deep'), { recursive: true, force: true });
   for (const s of m.systems) {
@@ -78,7 +127,7 @@ if (fs.existsSync(inside)) {
     source: m.source,
     systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since', 'docs', 'size']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code), ...(deepOf(s) ? { deep: true } : {}) })),
     edges: m.edges.map(e => pick(e, ['from', 'to', 'kind', 'weight', 'label'])),
-    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'via', 'usage', 'plain', 'tech', 'keys', 'flags', 'type', 'default', 'related']), ...(f.since ? { since: typeof f.since === 'string' ? f.since : f.since.release || f.since.date } : {}), ...(f.docs ? { docs: f.docs.replace('https://tuios.dev/docs/', '') } : {}), code: (f.code || []).slice(0, 3).map(code) })),
+    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'via', 'usage', 'plain', 'tech', 'keys', 'flags', 'type', 'default', 'related']), ...(f.since ? { since: typeof f.since === 'string' ? f.since : f.since.release || f.since.date } : {}), ...(f.docs ? { docs: Array.isArray(f.docs) ? f.docs.map(u => u.replace('https://tuios.dev/docs/', '')) : f.docs.replace('https://tuios.dev/docs/', '') } : {}), code: (f.code || []).slice(0, 3).map(code) })),
     flows: (m.flows || []).map(fl => ({ ...pick(fl, ['id', 'title', 'plain', 'tech']), steps: fl.steps.map(st => ({ ...pick(st, ['system', 'feature', 'plain', 'tech']), ...(st.code ? { code: code(st.code) } : {}) })) })),
   };
   fs.writeFileSync(path.join(out, 'internals.json'), JSON.stringify(slim));
