@@ -349,3 +349,187 @@
   plain: "tuios.dev/nitpick finds dropped errors, comments that repeat the code, deep nesting and similar problems in Go code. It can check only the lines a change touched."
   tech: "Each rule is a go/analysis Analyzer with a measured precision. The nitpick command limits findings to a diff."
   code: [{path: nitpick/rules.go, sym: Rules}]
+
+# ---------------------------------------------------------------- vt capabilities
+- id: cap-vt-kitty-keyboard
+  kind: capability
+  name: Kitty keyboard protocol
+  system: vt
+  plain: "A program in a pane can ask for every key and modifier without ambiguity, and for key releases. tuios sends keys to that pane in the form it asked for."
+  tech: "The emulator tracks the kitty keyboard flags the program pushed (CSI > u). EncodePaneKey writes each key as CSI u when the flags ask for it, else as modifyOtherKeys or the legacy bytes."
+  code: [{path: vt/kitty_keyboard.go, sym: Emulator.KittyKeyboardFlags}, {path: vt/pane_key.go, sym: EncodePaneKey}]
+  related: [mode-terminal]
+- id: cap-vt-kitty-graphics
+  kind: capability
+  name: Kitty graphics protocol
+  system: vt
+  plain: "Programs can show images in a pane with the kitty graphics protocol. tuios keeps the images in place when the pane moves or scrolls."
+  tech: "An APC handler parses kitty graphics commands into a per-emulator image state (KittyState) with placements and Unicode placeholders. The client redraws placements for the host terminal."
+  code: [{path: vt/emulator.go, sym: Emulator.registerKittyGraphicsHandler}, {path: vt/kitty_state.go, sym: NewKittyState}]
+  related: [cfg-appearance--kitty-placeholders]
+- id: cap-vt-sixel
+  kind: capability
+  name: Sixel images
+  system: vt
+  plain: "Programs that draw sixel images, such as some plotting tools, show their pictures in a pane."
+  tech: "The DCS handler collects a sixel command, and DecodeSixel turns it into an image that the client passes on to a host terminal that supports sixel."
+  code: [{path: vt/dcs.go, sym: Emulator.handleDcs}, {path: vt/sixel_image.go, sym: DecodeSixel}]
+- id: cap-vt-hyperlinks
+  kind: capability
+  name: Hyperlinks (OSC 8)
+  system: vt
+  plain: "Programs can print text that links to a web page or a file. tuios keeps the link on the cells, so you can open it."
+  tech: "handleHyperlink records the link id and URL from OSC 8 and attaches it to the cells written until the link ends."
+  code: [{path: vt/osc.go, sym: Emulator.handleHyperlink}]
+- id: cap-vt-sync-output
+  kind: capability
+  name: Synchronized output
+  system: vt
+  plain: "A program can ask the terminal to show a whole redraw at once. tuios does not draw the pane halfway through such a redraw."
+  tech: "Mode 2026 (ModeSynchronizedOutput) holds the pane's frame while the program has it set, and the renderer draws the finished screen."
+  code: [{path: vt/csi_mode.go, grep: "ModeSynchronizedOutput", label: mode 2026}]
+- id: cap-vt-clipboard
+  kind: capability
+  name: Clipboard from a program (OSC 52)
+  system: vt
+  plain: "A program in a pane, such as an editor over SSH, can copy text to your clipboard. A setting controls whether that reaches your system clipboard."
+  tech: "handleClipboard decodes OSC 52 and passes the text to the client, which writes it to the host clipboard only as selection.osc52_write allows."
+  code: [{path: vt/osc.go, sym: Emulator.handleClipboard}]
+- id: cap-vt-prompt-marks
+  kind: capability
+  name: Prompt and command marks (OSC 133)
+  system: vt
+  plain: "With shell integration on, tuios knows where each prompt, command and output starts. Copy mode can jump between prompts, and the scrollback browser shows one block per command."
+  tech: "handleSemanticZone reads OSC 133 marks into a bounded SemanticMarkerList on the emulator."
+  code: [{path: vt/osc.go, sym: Emulator.handleSemanticZone}, {path: vt/semantic_markers.go, sym: NewSemanticMarkerList}]
+  related: [key-copy-mode-prompt-next]
+- id: cap-vt-reflow
+  kind: capability
+  name: Reflow on resize
+  system: vt
+  plain: "When a pane gets narrower or wider, long lines wrap again to the new width, in the history too."
+  tech: "Emulator.Resize reflows the main screen together with its scrollback when the new size does not fit the old lines, and hands out a line remap so marks and selections follow the text."
+  code: [{path: vt/emulator.go, sym: Emulator.Resize}]
+- id: cap-vt-ghostty
+  kind: capability
+  name: libghostty-vt backend
+  system: vt
+  plain: "tuios can be built with the Ghostty terminal library as its emulator instead of the pure-Go one. The rest of tuios does not change."
+  tech: "Both backends implement vt.Terminal. Building with the ghostty tag selects NewGhosttyTerminal in New; the default build uses the pure-Go Emulator."
+  code: [{path: vt/terminal.go, sym: Terminal}, {path: vt/ghostty_terminal.go, sym: NewGhosttyTerminal}]
+
+# ---------------------------------------------------------------- cli capabilities
+- id: cap-cli-tree
+  kind: capability
+  name: Command tree and parser
+  system: cli
+  plain: "Every tuios command, from tuios new to tuios set-config, is one subcommand of one binary, with help and examples."
+  tech: "cobra parses the arguments. A trimmed copy of fang draws the help and the errors without the man page generator and x/text."
+  code: [{path: cmd/tuios/main.go, sym: newRootCommand}, {path: internal/fang/fang.go, sym: Execute}]
+  related: [cmd-tuios]
+- id: cap-cli-verbs
+  kind: capability
+  name: Commands as daemon verbs
+  system: cli
+  plain: "Most commands ask the running daemon to do one thing and print the answer, as text or as JSON with --json."
+  tech: "localVerb dials the socket and sends one JSON request (id, verb, params). The reply with the same id is printed, or turned into a diagnostic error."
+  code: [{path: cmd/tuios/diagnostics.go, sym: localVerb}, {path: internal/daemonclient/client.go, sym: VerbClient.CallWithTimeout}]
+- id: cap-cli-errors
+  kind: capability
+  name: Errors with a cause and a fix
+  system: cli
+  plain: "When a command fails, it says what happened, the most likely cause, and what to do next."
+  tech: "diagnosticError carries What, Cause and Fix and an exit status. explainDialError and explainVerbError map socket and verb errors to it."
+  code: [{path: cmd/tuios/diagnostics.go, sym: diagnosticError}, {path: cmd/tuios/diagnostics.go, sym: explainVerbError}]
+- id: cap-cli-targets
+  kind: capability
+  name: Targets on other machines
+  system: cli
+  plain: "A command can act on a session or a window on another machine, written as host:session:window."
+  tech: "resolveTarget splits the target. A verb for another host travels through the host link instead of the local socket."
+  code: [{path: cmd/tuios/target.go, sym: resolveTarget}]
+  via: hosts
+- id: cap-cli-tmux-shim
+  kind: capability
+  name: tmux shim
+  system: cli
+  plain: "Tools that drive tmux can drive tuios. The tuios binary answers when it runs under the name tmux."
+  tech: "main checks argv[0]. Under the name tmux it runs runAsTmux, which maps tmux commands to tuios verbs and hands calls for a real tmux server to the real tmux."
+  code: [{path: cmd/tuios/tmux_commands.go, sym: runAsTmux}]
+- id: cap-cli-skill
+  kind: capability
+  name: Skill guides for agents
+  system: cli
+  plain: "An AI agent can ask tuios for a guide on how to drive it, with tuios --skill."
+  tech: "skillArgs turns --skill NAME before the first subcommand into --skill=NAME, so the root command prints that guide."
+  code: [{path: cmd/tuios/skill_args.go, sym: skillArgs}]
+
+# ---------------------------------------------------------------- client capabilities
+- id: cap-client-attach
+  kind: capability
+  name: Attach to a session
+  system: client
+  plain: "tuios connects to the daemon and shows a session. You can attach from several terminals at once, and all of them show the same session."
+  tech: "TUIClient.handshake sends a Hello with the size, the terminal and feature flags. AttachSession returns the whole SessionState, and the app builds its windows from it."
+  code: [{path: internal/session/tuiclient.go, sym: TUIClient.handshake}, {path: internal/session/tuiclient.go, sym: TUIClient.AttachSession}]
+  related: [cmd-attach]
+- id: cap-client-redraw
+  kind: capability
+  name: Panes drawn from a local copy
+  system: client
+  plain: "Each pane you see has a copy of its screen in your client. Scrolling, copy mode and search work without a round trip to the daemon."
+  tech: "primePaneFromDaemon applies a packed snapshot to the client's own emulator and subscribes from its sequence number. Output then feeds that emulator, and the renderer draws from it."
+  code: [{path: internal/app/session.go, sym: OS.primePaneFromDaemon}]
+- id: cap-client-input
+  kind: capability
+  name: Keys and mouse to the pane
+  system: client
+  plain: "Your keys and mouse reach the program in the focused pane through the daemon."
+  tech: "wireDaemonPTY points the window's write and resize functions at WritePTY and ResizePTY. One frame per write goes to the daemon, and a large paste goes as one paste."
+  code: [{path: internal/app/session.go, sym: OS.wireDaemonPTY}, {path: internal/session/tuiclient.go, sym: TUIClient.WritePTY}]
+  via: input
+- id: cap-client-reconnect
+  kind: capability
+  name: Reattach after a daemon restart
+  system: client
+  plain: "When the daemon restarts or is upgraded, tuios keeps the screen, waits, and attaches again by itself."
+  tech: "A goodbye frame says why the daemon stops. beginDaemonReconnect waits up to daemon.reconnect_seconds for a restart or 6 s for a plain drop; resumeOnNewDaemon swaps the client and rebuilds the windows."
+  code: [{path: internal/app/daemon_reconnect.go, sym: OS.beginDaemonReconnect}, {path: internal/app/daemon_reconnect.go, sym: OS.resumeOnNewDaemon}]
+  related: [cfg-daemon--reconnect-seconds]
+- id: cap-client-crash-restore
+  kind: capability
+  name: Terminal restored after a crash
+  system: client
+  plain: "If tuios crashes, your terminal is put back to normal, so the shell does not receive mouse reports as text."
+  tech: "crashexit.Recover on each client goroutine turns off mouse tracking, focus reports and bracketed paste and leaves the alternate screen before the process ends."
+  code: [{path: internal/crashexit/crashexit.go, sym: Recover}]
+
+# ---------------------------------------------------------------- shared helper capabilities
+- id: cap-toolkit-atomic-write
+  kind: capability
+  name: Files written in one step
+  system: toolkit
+  plain: "tuios writes saved files so that a crash leaves the old file or the new one, never half of one."
+  tech: "atomicfile.Write writes a temporary file in the same folder and renames it over the target, with an optional sync of the file and the folder."
+  code: [{path: internal/atomicfile/atomicfile.go, sym: Write}]
+- id: cap-toolkit-out-of-line
+  kind: capability
+  name: Smaller binary from shared calls
+  system: toolkit
+  plain: "tuios keeps one copy of common calls instead of one per caller, which keeps the binary smaller."
+  tech: "errfmt.Errorf and jsonx.Marshal keep fmt.Errorf and the JSON calls out of line, and a lint test rejects direct calls. sortx sorts cold paths through one shared copy."
+  code: [{path: internal/errfmt/errfmt.go, sym: Errorf}, {path: internal/jsonx/jsonx.go, sym: Marshal}, {path: internal/sortx/sortx.go, sym: SortFunc}]
+- id: cap-toolkit-lazy
+  kind: capability
+  name: Work on first use
+  system: toolkit
+  plain: "tuios builds regular expressions and unpacks embedded text only when it needs them, so each command starts fast."
+  tech: "lazyre.New compiles a pattern on its first call. tarpack unpacks an embedded gzipped tar on first read."
+  code: [{path: internal/lazyre/lazyre.go, sym: New}, {path: internal/tarpack/tarpack.go, sym: Unpack}]
+- id: cap-toolkit-shell-quote
+  kind: capability
+  name: One shell quoting rule
+  system: toolkit
+  plain: "Every command that tuios builds for a shell, here or over SSH, quotes its words the same way."
+  tech: "shquote.Word writes a string as one POSIX shell word, so sh reads it back unchanged."
+  code: [{path: internal/shquote/shquote.go, sym: Word}]
