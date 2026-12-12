@@ -165,6 +165,7 @@ func frame(t float32) int32 {
 	hover := int32(cam[cHover])
 
 	if cam[cBoard] > 0.5 {
+		tDrawn = false
 		sel := int32(cam[cSelected])
 		buildings(hover, sel)
 		packet(t)

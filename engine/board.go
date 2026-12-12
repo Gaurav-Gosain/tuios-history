@@ -24,7 +24,7 @@ const cPacketY = 50
 var (
 	// sysB: 12 floats per system: x, z, w, d, h, colour slot, first feature,
 	// feature count, label offset, label length, state (0 normal, 1 dim,
-	// 2 lit), unused.
+	// 2 lit, 4 a layer slab with no windows), base height.
 	sysB [maxSys * 12]float32
 	// segB: 6 floats per trace segment: x0, z0, x1, z1, colour slot, state
 	// (0 normal, 1 dim, 2 lit).
@@ -138,9 +138,15 @@ func buildings(hover, sel int32) {
 	for i := 0; i < nSys; i++ {
 		s := sysB[i*12 : i*12+12]
 		x, z, w, d, h := s[0], s[1], s[2]/2, s[3]/2, s[4]
+		y0 := s[11]
 		col := pal[int(s[5])&31]
 		id := sysID(i)
 		state := s[10]
+		if state == 4 {
+			// a layer of the stack: a flat slab the towers stand on
+			box(v3(x-w, y0-0.5, z-d), v3(x+w, y0, z+d), mix(pal[pBase], col, 0.3), int32(490000+i))
+			continue
+		}
 		if state == 1 {
 			col = mix(col, pal[pSurface0], 0.6)
 		}
@@ -148,15 +154,15 @@ func buildings(hover, sel int32) {
 			col = mix(col, pal[pText], 0.25)
 		}
 		// a low plinth, like the body of a chip, then the tower on it
-		box(v3(x-w-0.5, 0, z-d-0.5), v3(x+w+0.5, 0.3, z+d+0.5), shade(col, 0.55), id)
-		box(v3(x-w, 0.3, z-d), v3(x+w, 0.3+h, z+d), shade(col, 0.85), id)
-		windows(i, x, z, w, d, h, col, state, search, hover, sel)
+		box(v3(x-w-0.3, y0, z-d-0.3), v3(x+w+0.3, y0+0.3, z+d+0.3), shade(col, 0.55), id)
+		box(v3(x-w, y0+0.3, z-d), v3(x+w, y0+0.3+h, z+d), shade(col, 0.85), id)
+		windows(i, x, z, w, d, h, y0, col, state, search, hover, sel)
 	}
 }
 
 // windows lays the system's features out as lit windows, round the four
 // faces of the tower from the bottom up.
-func windows(i int, x, z, w, d, h float32, col uint32, state float32, search bool, hover, sel int32) {
+func windows(i int, x, z, w, d, h, y0 float32, col uint32, state float32, search bool, hover, sel int32) {
 	first, n := int(sysB[i*12+6]), int(sysB[i*12+7])
 	const step, size, out = 0.62, 0.36, 0.06
 	nx, nz := max(1, int(2*w/step)), max(1, int(2*d/step))
@@ -169,7 +175,7 @@ func windows(i int, x, z, w, d, h float32, col uint32, state float32, search boo
 			break
 		}
 		row, j := k/per, k%per
-		y := 0.3 + 0.25 + float32(row)*step
+		y := y0 + 0.3 + 0.25 + float32(row)*step
 		wc := lit
 		switch {
 		case featID(f) == hover || featID(f) == sel:
@@ -229,12 +235,21 @@ func boardPanes(hover, sel int32) {
 	for i := 0; i < nSys; i++ {
 		s := sysB[i*12 : i*12+12]
 		off, ln := int(s[8]), int(s[9])
+		if s[10] == 4 || ln <= 0 {
+			continue
+		}
+		if nameplate(i, s, hover, sel) {
+			continue
+		}
+		if s[10] == 0 && hover != sysID(i) && sel != sysID(i) {
+			continue // a tower with no room for its plate stays unlabelled until hovered
+		}
 		lift := float32(1.6)
 		if s[10] == 2 {
 			lift = 3.2 // room for the packet on the roof
 		}
-		top := v3(s[0], 0.3+s[4]+lift, s[1])
-		anchor := v3(s[0], 0.3+s[4], s[1])
+		top := v3(s[0], s[11]+0.3+s[4]+lift, s[1])
+		anchor := v3(s[0], s[11]+0.3+s[4], s[1])
 		sx, sy, z := project(top)
 		if z <= 0 {
 			continue
@@ -271,7 +286,7 @@ func litStrips() {
 const maxBLab = 64
 
 var (
-	blabB [maxBLab * 6]float32 // x, z, str offset, str length, palette slot, kind
+	blabB [maxBLab * 7]float32 // x, y, z, str offset, str length, palette slot, kind
 	nBLab int
 )
 
@@ -280,23 +295,84 @@ func setBoardLabels(n int32) { nBLab = clampi(int(n), 0, maxBLab) }
 
 func boardLabels() {
 	for i := 0; i < nBLab; i++ {
-		b := blabB[i*6 : i*6+6]
-		off, ln := int(b[2]), int(b[3])
+		b := blabB[i*7 : i*7+7]
+		off, ln := int(b[3]), int(b[4])
 		if ln <= 0 || off+ln > len(strs) {
 			continue
 		}
-		sx, sy, z := project(v3(b[0], 0, b[1]))
+		sx, sy, z := project(v3(b[0], b[1], b[2]))
 		c, r, ok := visible(sx, sy, z)
-		if !ok || z > 160 || !clearRow(c, r, ln) {
-			continue // keep names off the towers
+		if !ok || z > 160 {
+			continue
 		}
-		col := pal[clampi(int(b[4]), 0, len(pal)-1)]
+		col := pal[clampi(int(b[5]), 0, len(pal)-1)]
 		fg := shade(col, 0.75)
-		if b[5] > 0.5 {
+		if b[6] > 0.5 {
 			fg = col // district names stand out more than bus names
+		}
+		if b[6] > 1.5 {
+			c -= ln / 2 // kind 2: centred on the point
 		}
 		if _, free := claim(c-1, r, c+ln, r, -1, false); free {
 			text(c, r, strs[off:off+ln], fg, noBG, 0)
 		}
 	}
+}
+
+// plateOn reports whether either sample of a cell shows tower i.
+func plateOn(i, c, r int) bool {
+	for k := 0; k < 2; k++ {
+		if _, _, si, ok := cellOf(float32(c), float32(r*2+k)); ok && ownSample(i, sid[si]) {
+			return true
+		}
+	}
+	return false
+}
+
+// nameplate writes a system's name across the top of its front face, when
+// the face is wide enough on screen. It reports whether it wrote it.
+func nameplate(i int, s []float32, hover, sel int32) bool {
+	off, ln := int(s[8]), int(s[9])
+	x, z, w, d, h, y0 := s[0], s[1], s[2]/2, s[3]/2, s[4], s[11]
+	y := y0 + 0.3 + h - 0.35
+	lx, ly, lz := project(v3(x-w, y, z+d+0.07))
+	rx, _, rz := project(v3(x+w, y, z+d+0.07))
+	if lz <= 0 || rz <= 0 {
+		return false
+	}
+	span := int(rx - lx)
+	if span+3 < ln {
+		return false // a plate may run a little past the face, not far
+	}
+	c := int(lx) + (span-ln)/2
+	r := int(ly / 2)
+	if r < 0 || r >= rows || c < 0 || c+ln >= cols {
+		return false
+	}
+	// the plate must sit on this tower, not on one in front of it
+	if !plateOn(i, c+ln/2, r) && !plateOn(i, c+1, r) && !plateOn(i, c+ln-2, r) {
+		return false
+	}
+	id := sysID(i)
+	fg, bg := pal[pText], pal[pCrust]
+	switch {
+	case hover == id || sel == id:
+		bg = shade(pal[int(s[5])&31], 0.55)
+	case s[10] == 1:
+		fg = pal[pOverlay0]
+	}
+	if _, free := claim(c-1, r, c+ln, r, -1, false); !free {
+		return false
+	}
+	text(c, r, strs[off:off+ln], fg, bg, id)
+	return true
+}
+
+// ownSample reports whether a sample id is system i or one of its windows.
+func ownSample(i int, id int32) bool {
+	if id == sysID(i) {
+		return true
+	}
+	first, n := int32(sysB[i*12+6]), int32(sysB[i*12+7])
+	return id >= featID(int(first)) && id < featID(int(first+n))
 }

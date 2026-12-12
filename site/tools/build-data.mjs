@@ -57,11 +57,28 @@ if (fs.existsSync(inside)) {
   const m = JSON.parse(fs.readFileSync(inside, 'utf8'));
   const pick = (o, ks) => { const r = {}; for (const k of ks) if (o[k] != null && !(Array.isArray(o[k]) && !o[k].length)) r[k] = o[k]; return r; };
   const code = (c) => pick(c, ['path', 'line', 'sym']);
+  // deep pages, one file per system, loaded when its page opens
+  // curated deep pages are YAML; python3 with PyYAML turns them into JSON
+  const deepDir = path.join(root, 'scripts/curated/internals/deep');
+  let yamlDeep = {};
+  if (fs.existsSync(deepDir)) {
+    const { execFileSync } = await import('node:child_process');
+    const py = 'import sys,json,yaml,glob,os\nout={}\nfor f in sorted(glob.glob(os.path.join(sys.argv[1],"*.yaml"))):\n  d=yaml.safe_load(open(f))\n  if isinstance(d,dict) and d.get("id"): out[d["id"]]=d\nprint(json.dumps(out,default=str))';
+    yamlDeep = JSON.parse(execFileSync('python3', ['-c', py, deepDir], { encoding: 'utf8', maxBuffer: 64 << 20 }));
+  }
+  const deepOf = (s) => s.deep || (m.deep && m.deep[s.id]) || yamlDeep[s.id];
+  fs.rmSync(path.join(out, 'deep'), { recursive: true, force: true });
+  for (const s of m.systems) {
+    const d = deepOf(s);
+    if (!d) continue;
+    fs.mkdirSync(path.join(out, 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(out, 'deep', s.id + '.json'), JSON.stringify(d));
+  }
   const slim = {
     source: m.source,
-    systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code) })),
+    systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since', 'docs', 'size']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code), ...(deepOf(s) ? { deep: true } : {}) })),
     edges: m.edges.map(e => pick(e, ['from', 'to', 'kind', 'weight', 'label'])),
-    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'usage', 'plain', 'tech', 'keys', 'flags', 'type', 'default', 'since', 'docs', 'related']), code: (f.code || []).slice(0, 3).map(code) })),
+    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'via', 'usage', 'plain', 'tech', 'keys', 'flags', 'type', 'default', 'related']), ...(f.since ? { since: typeof f.since === 'string' ? f.since : f.since.release || f.since.date } : {}), ...(f.docs ? { docs: f.docs.replace('https://tuios.dev/docs/', '') } : {}), code: (f.code || []).slice(0, 3).map(code) })),
     flows: (m.flows || []).map(fl => ({ ...pick(fl, ['id', 'title', 'plain', 'tech']), steps: fl.steps.map(st => ({ ...pick(st, ['system', 'feature', 'plain', 'tech']), ...(st.code ? { code: code(st.code) } : {}) })) })),
   };
   fs.writeFileSync(path.join(out, 'internals.json'), JSON.stringify(slim));

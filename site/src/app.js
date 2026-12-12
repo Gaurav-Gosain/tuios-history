@@ -85,6 +85,7 @@ async function main() {
   function goChapter(i) { const c = core.chapters[Math.max(0, Math.min(core.chapters.length - 1, i))]; setTime(c.w0 + 0.5); }
   function setMode(m) {
     if (m === 'internals') board.open();
+    else if (S.mode === 'internals') board.close();
     S.mode = m; document.body.className = m + (gl2 ? '' : ' nogl'); S.selected = 0; S.dirty = true;
     if (m === 'explore') Object.assign(S.goal, reduced ? { x: W / 2 * WG, y: 4, z: 0, dist: 60, yaw: 0, pitch: 0.02 } : { x: (W - 14) * WG, y: 2, z: -2, dist: 50, yaw: -0.8, pitch: 0.36 });
     ui.mode(m);
@@ -98,7 +99,7 @@ async function main() {
   function foldedInto(id) { if (S.mode === 'internals') return board.folded(eng.i32(10, 64), id); const f = eng.i32(10, panes.length); const out = []; for (let i = 0; i < panes.length; i++) if (f[i] === id) out.push(panes[i]); return out; }
   S.reduced = reduced;
   // the internals mode stays behind ?internals until its dataset is final
-  S.inside = params.has('internals') || params.get('mode') === 'internals' || location.hash === '#internals';
+  S.inside = params.has('internals') || params.get('mode') === 'internals' || location.hash.startsWith('#internals');
   if (S.inside) document.getElementById('m-inside').hidden = false;
   // the 3D Tilly mesh, loaded after the first frame; the sprite stays for
   // reduced motion and until the mesh arrives
