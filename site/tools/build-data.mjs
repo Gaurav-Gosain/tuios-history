@@ -60,8 +60,8 @@ if (fs.existsSync(inside)) {
   const slim = {
     source: m.source,
     systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code) })),
-    edges: m.edges.map(e => pick(e, ['from', 'to', 'kind', 'label'])),
-    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'usage', 'plain', 'tech', 'keys', 'flags', 'since', 'docs', 'related']), code: (f.code || []).slice(0, 3).map(code) })),
+    edges: m.edges.map(e => pick(e, ['from', 'to', 'kind', 'weight', 'label'])),
+    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'usage', 'plain', 'tech', 'keys', 'flags', 'type', 'default', 'since', 'docs', 'related']), code: (f.code || []).slice(0, 3).map(code) })),
     flows: (m.flows || []).map(fl => ({ ...pick(fl, ['id', 'title', 'plain', 'tech']), steps: fl.steps.map(st => ({ ...pick(st, ['system', 'feature', 'plain', 'tech']), ...(st.code ? { code: code(st.code) } : {}) })) })),
   };
   fs.writeFileSync(path.join(out, 'internals.json'), JSON.stringify(slim));

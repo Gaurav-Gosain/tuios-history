@@ -265,3 +265,38 @@ func litStrips() {
 		box(v3(x0-0.2, 0, z0-0.2), v3(x1+0.2, 0.06, z1+0.2), shade(pal[int(s[4])&31], 0.6), 0)
 	}
 }
+
+// Floor labels for the board: district names and bus names, drawn flat on
+// the floor after the tower labels so they never cover one.
+const maxBLab = 64
+
+var (
+	blabB [maxBLab * 6]float32 // x, z, str offset, str length, palette slot, kind
+	nBLab int
+)
+
+//go:wasmexport setBoardLabels
+func setBoardLabels(n int32) { nBLab = clampi(int(n), 0, maxBLab) }
+
+func boardLabels() {
+	for i := 0; i < nBLab; i++ {
+		b := blabB[i*6 : i*6+6]
+		off, ln := int(b[2]), int(b[3])
+		if ln <= 0 || off+ln > len(strs) {
+			continue
+		}
+		sx, sy, z := project(v3(b[0], 0, b[1]))
+		c, r, ok := visible(sx, sy, z)
+		if !ok || z > 160 {
+			continue
+		}
+		col := pal[clampi(int(b[4]), 0, len(pal)-1)]
+		fg := shade(col, 0.75)
+		if b[5] > 0.5 {
+			fg = col // district names stand out more than bus names
+		}
+		if _, free := claim(c-1, r, c+ln, r, -1, false); free {
+			text(c, r, strs[off:off+ln], fg, noBG, 0)
+		}
+	}
+}

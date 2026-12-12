@@ -118,6 +118,8 @@ func buf(kind int32) int32 {
 		return ptr(&featB[0])
 	case 14:
 		return ptr(&meshB[0])
+	case 15:
+		return ptr(&blabB[0])
 	}
 	return 0
 }
@@ -174,6 +176,7 @@ func frame(t float32) int32 {
 		startLabels()
 		boardPanes(hover, sel)
 		flushPanes()
+		boardLabels()
 		return int32(cols * rows)
 	}
 	drawCity(reveal, hover)

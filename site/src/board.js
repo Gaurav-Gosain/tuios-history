@@ -12,24 +12,39 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   const pk = { on: false, path: [], u: 0, len: 0, wait: 0, playing: false };
 
   function footprint(n) {
-    const w = Math.min(3.8, Math.max(1.9, 1.5 + Math.sqrt(n) * 0.16));
+    const w = Math.min(4.2, Math.max(1.6, 1.4 + Math.sqrt(n) * 0.16));
     const per = 4 * Math.max(1, Math.floor(w / STEP));
     return { w, h: Math.max(1.4, Math.ceil(n / per) * STEP + 0.5) };
   }
 
+  // districts: each group packs its systems in a grid; core sits in the
+  // middle and the others around it, spaced by their measured sizes
+  const SPOT = { core: [0, 0], surface: [-1, 0], agents: [1, 0], remote: [0, -1], apps: [1, -1], build: [-1, -1], libs: [0, 1] };
   function layout() {
     const groups = {};
     for (const s of sys) (groups[s.group] ||= []).push(s);
+    const dist = {};
     for (const [g, list] of Object.entries(groups)) {
-      const [gx, gz, col] = GROUPS[g] || [0, 34, 7];
       list.sort((a, b) => b.n - a.n);
-      const cols = Math.ceil(Math.sqrt(list.length)), pitch = Math.max(...list.map(s => s.w)) + 4.5;
-      list.forEach((s, i) => {
-        const r = Math.floor(i / cols), c = i % cols, rowsN = Math.ceil(list.length / cols);
-        s.x = gx + (c - (cols - 1) / 2) * pitch; s.z = gz + (r - (rowsN - 1) / 2) * pitch; s.col = col;
+      const cols = Math.ceil(Math.sqrt(list.length * 1.5)), rowsN = Math.ceil(list.length / cols);
+      const pitch = Math.max(...list.map(s => s.w)) * 2 + 3.2;
+      dist[g] = { list, cols, rowsN, pitch, w: cols * pitch, d: rowsN * pitch, col: (GROUPS[g] || [0, 0, 7])[2] };
+    }
+    const cw = Math.max(...Object.values(dist).map(d => d.w)), cd = Math.max(...Object.values(dist).map(d => d.d));
+    for (const [g, D] of Object.entries(dist)) {
+      const [sx, sz] = SPOT[g] || [1, 1];
+      const gx = sx * (cw + 4), gz = sz * (cd + 4);
+      D.x = gx; D.z = gz;
+      D.list.forEach((s, i) => {
+        const r = Math.floor(i / D.cols), c = i % D.cols;
+        s.x = gx + (c - (D.cols - 1) / 2) * D.pitch; s.z = gz + (r - (D.rowsN - 1) / 2) * D.pitch; s.col = D.col;
       });
     }
+    districts = dist;
+    const xs = sys.map(s => s.x), zs = sys.map(s => s.z);
+    bbox = { x0: Math.min(...xs) - 4, x1: Math.max(...xs) + 4, z0: Math.min(...zs) - 4, z1: Math.max(...zs) + 4 };
   }
+  let districts = {}, bbox = { x0: -20, x1: 20, z0: -20, z1: 20 };
 
   // an L-shaped route on the floor, shifted into its own lane
   function route(a, b, lane, col) {
@@ -47,7 +62,11 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     feats.forEach(f => { const s = byId.get(f.system); if (!s.n) s.first = f.i; s.n++; });
     sys.forEach(s => Object.assign(s, footprint(s.n)));
     layout();
-    edges = (D.edges || []).filter(ed => byId.has(ed.from) && byId.has(ed.to)).map((ed, k) => ({ ...ed, ...route(byId.get(ed.from), byId.get(ed.to), (k % 5) - 2, EDGE_COL[ed.kind] ?? 7) }));
+    edges = (D.edges || []).filter(ed => byId.has(ed.from) && byId.has(ed.to) && ed.from !== ed.to).map((ed, k) => ({ ...ed, ...route(byId.get(ed.from), byId.get(ed.to), (k % 5) - 2, EDGE_COL[ed.kind] ?? 7) }));
+    // the overview shows the buses: every wire and data edge and the
+    // heaviest calls; the rest appear when their system is open
+    const heavy = edges.filter(e => e.kind === 'calls').sort((a, b) => (b.weight || 0) - (a.weight || 0)).slice(0, 14);
+    edges.forEach(e => { e.bus = e.kind !== 'calls' || heavy.includes(e); e.ids.forEach(j => segs[j].edge = e); });
     flows = (D.flows || []).map(f => ({ ...f, legs: f.steps.slice(1).map((st, i) => {
       const a = f.steps[i].system, b = st.system;
       const ed = edges.find(x => (x.from === a && x.to === b) || (x.from === b && x.to === a));
@@ -60,6 +79,13 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     const sb = eng.f32(11, sys.length * 12);
     sys.forEach((s, i) => { const [o, l] = str(s.name); s.lab = [o, l]; sb.set([s.x, s.z, s.w, s.w, s.h, s.col, s.first, s.n, o, l, 0, 0], i * 12); });
     e.setBoard(sys.length, segs.length, feats.length);
+    // floor labels: one per district, one per wire or data bus
+    const labs = [];
+    for (const [g, d] of Object.entries(districts)) labs.push([d.x - d.w / 2 + 0.5, d.z + d.d / 2 + 1.2, g.toUpperCase(), d.col, 1]);
+    for (const ed of edges) if (ed.kind !== 'calls' && ed.label) { const [p, q] = [ed.pts[1], ed.pts[2]]; labs.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, ed.label.slice(0, 28), EDGE_COL[ed.kind], 0]); }
+    const lb = eng.f32(15, labs.length * 6);
+    labs.forEach(([x, z, s, c, k], i) => { const [o, l] = str(s); lb.set([x, z, o, l, c, k], i * 6); });
+    e.setBoardLabels(labs.length);
     apply();
   }
 
@@ -73,7 +99,11 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     if (view.k === 'feature') { const f = feats[view.i]; litFeat.add(f.i); litSys.add(f.system); dimRest = true; }
     if (query) for (const f of feats) if (match(f)) litFeat.add(f.i);
     sys.forEach((s, i) => { sb[i * 12 + 10] = litSys.has(s.id) ? (flow && flow.steps[flow.at]?.system === s.id ? 2 : 0) : dimRest ? 1 : 0; });
-    segs.forEach((g, j) => gb.set([...g.p, g.col, g.hidden && !litSeg.has(j) ? 3 : litSeg.has(j) ? 2 : dimRest ? 1 : 0], j * 6));
+    const open = view.k === 'system' ? view.id : null;
+    segs.forEach((g, j) => {
+      const ed = g.edge, shown = litSeg.has(j) || (ed && (ed.bus || ed.from === open || ed.to === open));
+      gb.set([...g.p, g.col, !shown ? 3 : litSeg.has(j) ? 2 : dimRest ? 1 : 0], j * 6);
+    });
     feats.forEach(f => { fb[f.i] = litFeat.has(f.i) ? 2 : 0; });
     S.boardSearch = !!query; S.dirty = true;
   }
@@ -104,11 +134,12 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
       h += '<h3>' + s.n + ' features</h3>' + Object.entries(byKind).map(([k, l]) => '<p class="muted">' + esc(k) + '</p><ul class="res">' + l.map(f => '<li>' + featBtn(f) + '</li>').join('') + '</ul>').join('');
     } else if (view.k === 'feature') {
       const f = feats[view.i], s = byId.get(f.system);
-      h += back() + '<h3>' + esc(f.name) + '</h3><p class="muted">' + esc(f.kind) + ' in ' + sysBtn(s) + (f.since ? ' · since ' + esc(f.since) : '') + '</p>';
+      h += back() + '<h3>' + esc(f.name) + '</h3><p class="muted">' + esc(f.kind) + ' in ' + sysBtn(s) + (f.since ? ' · since ' + esc(typeof f.since === 'string' ? f.since : f.since.release || f.since.date) : '') + '</p>';
       if (f.usage) h += '<pre class="use">' + esc(f.usage) + '</pre>';
       h += '<p>' + txt(f) + '</p>';
       if (f.keys?.length) h += '<p>keys: ' + f.keys.map(k => '<kbd>' + esc(k) + '</kbd>').join(' ') + '</p>';
-      if (f.flags?.length) h += '<p>flags: ' + f.flags.map(k => '<code>' + esc(k) + '</code>').join(' ') + '</p>';
+      if (f.flags?.length) h += '<p>flags: ' + f.flags.map(k => '<code>' + esc(typeof k === 'string' ? k : k.name || JSON.stringify(k)) + '</code>').join(' ') + '</p>';
+      if (f.type || f.default != null) h += '<p class="muted">' + (f.type ? 'type <code>' + esc(f.type) + '</code> ' : '') + (f.default != null && f.default !== '' ? 'default <code>' + esc(f.default) + '</code>' : '') + '</p>';
       if (f.code?.length) h += '<p class="muted">code:</p><ul>' + f.code.map(c => '<li>' + codeLink(c) + '</li>').join('') + '</ul>';
       if (f.docs) h += '<p><a href="' + esc(f.docs) + '" target="_blank" rel="noopener">read the docs</a></p>';
       const rel = (f.related || []).map(id => feats.find(x => x.id === id)).filter(Boolean);
@@ -123,7 +154,12 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   const back = () => '<button class="lnk back" data-act="home">&larr; all systems</button>';
 
   function focusOn(x, z, dist) { Object.assign(S.goal, { x, y: 1, z, dist, yaw: S.goal.yaw, pitch: Math.max(0.42, S.goal.pitch) }); S.dirty = true; }
-  function overview() { Object.assign(S.goal, { x: 0, y: 0, z: 1, dist: 52, yaw: 0, pitch: 0.7 }); }
+  function overview() {
+    const w = bbox.x1 - bbox.x0, d = bbox.z1 - bbox.z0, tanY = Math.tan((innerWidth < 760 ? 0.85 : 0.7) / 2);
+    const tanX = tanY * innerWidth / innerHeight, frac = innerWidth < 760 ? 0.95 : 0.62;
+    const dist = Math.max(w / (2 * tanX * frac), d * 0.75 / (2 * tanY)) * 1.05;
+    Object.assign(S.goal, { x: (bbox.x0 + bbox.x1) / 2, y: 0, z: (bbox.z0 + bbox.z1) / 2 + 1, dist, yaw: 0, pitch: 0.72 });
+  }
 
   function show(v) {
     view = v; if (v.k !== 'flow') { flow = null; pk.on = false; pk.playing = false; }
