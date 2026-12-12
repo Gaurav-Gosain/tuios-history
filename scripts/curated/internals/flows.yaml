@@ -367,3 +367,153 @@
       plain: The waiting program gets the value.
       tech: The daemon writes each event on the tml-open stream of the program that waits; tuios tml show prints them as JSON lines (streamTMLEvents) and stops at the close event.
       code: {path: cmd/tuios/tml_command.go, sym: streamTMLEvents}
+
+- id: daemon-start
+  title: The first tuios starts the daemon and attaches
+  plain: >
+    You type tuios for the first time. No daemon runs yet, so tuios starts
+    one in the background, connects to it, and asks for a session. The
+    daemon makes the session and its first shell, and your terminal shows
+    the shell's prompt.
+  steps:
+    - system: cli
+      plain: tuios checks for a running daemon. There is none, so it starts one.
+      tech: ensureDaemon dials the socket; when nothing answers, startDaemonBackground asks the service manager or the macOS app first, else it runs the same binary as tuios daemon, detached, with stderr in the daemon log.
+      code: {path: cmd/tuios/daemon_start.go, sym: ensureDaemon}
+      feature: cmd-tuios
+    - system: daemon
+      plain: The daemon opens its socket. It brings back saved sessions.
+      tech: Daemon.Start listens on the unix socket in a private folder, restores the saved sessions (restoreAllSessions) and starts the monitors. acceptLoop then takes connections.
+      code: {path: internal/session/daemon.go, sym: Daemon.Start}
+    - system: daemon
+      plain: The daemon accepts the client's connection. The first byte says which protocol the client speaks.
+      tech: handleConnectionOn reads the first byte. A JSON object means verb calls; anything else means length-prefixed gob frames, which the TUI client uses.
+      code: {path: internal/session/daemon.go, sym: Daemon.handleConnectionOn}
+    - system: client
+      plain: The client says hello. It tells the daemon its size, its terminal and what it can do.
+      tech: TUIClient.handshake sends HelloPayload with the protocol version, TERM, COLORTERM, the cell and pixel size, graphics support and feature flags. handleHello records them on the connection.
+      code: {path: internal/session/tuiclient.go, sym: TUIClient.handshake}
+    - system: sessions
+      plain: The client asks for a session. The daemon makes it, with one pane.
+      tech: handleAttach calls Manager.GetOrCreateSession with the client's size; a new session gets its first pane, and the reply carries the whole SessionState.
+      code: {path: internal/session/daemon_handlers.go, sym: Daemon.handleAttach}
+    - system: pty
+      plain: The daemon starts your shell on a new terminal device.
+      tech: Session.CreatePTY builds the environment and calls ptyspawn.SpawnTTY, then starts the reader, the exit waiter and the response forwarder goroutines.
+      code: {path: internal/session/session.go, sym: Session.CreatePTY}
+    - system: client
+      plain: The client fills the pane from a snapshot and subscribes to its output.
+      tech: primePaneFromDaemon applies a packed snapshot to the client's own emulator and subscribes from the snapshot's sequence number, so no byte is lost or applied twice.
+      code: {path: internal/app/session.go, sym: OS.primePaneFromDaemon}
+    - system: render
+      plain: The first frame shows the prompt.
+      tech: The shell's output marks the window dirty; the next tick composes the frame and writes only the changed cells to the terminal.
+      code: {path: internal/app/render.go, sym: OS.composeFrameParts}
+
+- id: pane-resize
+  title: The terminal window is resized
+  plain: >
+    You make your terminal window bigger. tuios lays out the panes for the
+    new size, tells the daemon the new size of each pane, and each program
+    in a pane redraws for its new size.
+  steps:
+    - system: client
+      plain: Your terminal reports its new size. The client marks everything for a redraw.
+      tech: OS.Update handles tea.WindowSizeMsg, stores the size, marks all windows dirty and starts a resize deferral with a settle command, so a drag of the window edge does not resize every PTY at each step.
+      code: {path: internal/app/update.go, grep: 'case tea.WindowSizeMsg:', label: WindowSizeMsg}
+    - system: layout
+      plain: The layout gives each pane a new rectangle.
+      tech: TileAllWindows runs the workspace's layout (split tree, master and stack, or scrolling columns). During the deferral, resizePane changes only the visual size and keeps the real resize pending.
+      code: {path: internal/app/tiling.go, sym: OS.TileAllWindows}
+    - system: client
+      plain: When the resize settles, each pane that changed size sends its new size.
+      tech: The window's DaemonResizeFunc calls TUIClient.ResizePTY, which sends one MsgResize with the pane id and the size.
+      code: {path: internal/session/tuiclient.go, sym: TUIClient.ResizePTY}
+    - system: daemon
+      plain: The daemon finds the pane and resizes it.
+      tech: handleResize resizes the PTY for a pane id; without one, it records the client's own size and works out the session size again.
+      code: {path: internal/session/daemon_handlers.go, sym: Daemon.handleResize}
+    - system: pty
+      plain: The daemon picks the size from all the clients that show the pane, and sets it.
+      tech: PTY.Resize applies the window_size policy (leasedSizeLocked), resizes the daemon's emulator, marks the size change in the output stream for every subscriber, and sets the kernel window size (setWinsizeLocked), which sends SIGWINCH to the program.
+      code: {path: internal/session/session.go, sym: PTY.Resize}
+    - system: vt
+      plain: The program redraws for the new size. Every client's copy of the pane follows.
+      tech: The size mark arrives in each client's stream before the program's new output, so each emulator resizes at the same point in the byte stream.
+      code: {path: internal/session/session.go, sym: PTY.resizeStreamLocked}
+
+- id: theme-change
+  title: You pick a new theme
+  plain: >
+    You open the theme picker and choose a theme. The tuios borders, the
+    sidebar and the programs in your panes all change colour together, with
+    a short animation.
+  steps:
+    - system: appearance
+      plain: The picker applies the theme you selected.
+      tech: applyTheme calls theme.Initialize with the theme id, which selects the tint and moves the theme generation counter on, so colour caches drop their entries.
+      code: {path: internal/app/settings.go, sym: OS.applyTheme}
+      feature: key-theme-picker
+    - system: vt
+      plain: Each pane gets the new colours, so programs draw with them.
+      tech: UpdateAllWindowThemes calls Window.UpdateThemeColors, which sets each emulator's 16 colours and default foreground, background and cursor. Programs that ask with OSC 10, 11 or 4 get the new values.
+      code: {path: internal/terminal/window_theme.go, sym: Window.UpdateThemeColors}
+    - system: render
+      plain: The change animates as a circle or a fade.
+      tech: applyThemeTransition blends the old frame into the new one over the transition time, then the frame loop stops.
+      code: {path: internal/app/theme_transition.go, sym: OS.applyThemeTransition}
+      feature: cfg-appearance--theme-transition
+    - system: daemon
+      plain: The client tells the daemon which theme it shows.
+      tech: noteThemeEvent sends MsgClientTheme with the theme id and whether the background is light, so tools that watch the daemon can match it.
+      code: {path: internal/app/theme_event.go, sym: OS.noteThemeEvent}
+    - system: config
+      plain: When you keep the theme, tuios writes it to your config file.
+      tech: persistSettings renders only the changed keys from the baseline (RenderUserConfig) and writes them off the Update loop.
+      code: {path: internal/config/save.go, sym: RenderUserConfig}
+
+- id: tour
+  title: How tuios works in 5 minutes
+  plain: >
+    tuios is a terminal multiplexer in layers. At the bottom, your programs
+    run on terminal devices. A daemon owns them and keeps them running.
+    Clients on this or other machines show them, and agents report what
+    they do. Each step below is one layer, from the bottom up.
+  steps:
+    - system: pty
+      plain: Each pane runs a program on a pseudo-terminal. The program thinks it talks to a real terminal.
+      tech: ptyspawn.SpawnTTY opens a PTY pair and starts the shell on its far end. The daemon reads the near end with one goroutine per pane and writes keys into it.
+      code: {path: internal/ptyspawn/spawn.go, sym: SpawnTTY}
+    - system: vt
+      plain: A terminal emulator reads the program's output. It keeps the screen and the history as cells.
+      tech: tuios.dev/vt parses escape sequences into a grid of 8-byte cells with interned styles. The daemon and every client each keep one emulator per pane.
+      code: {path: vt/emulator.go, sym: Emulator.Write}
+    - system: daemon
+      plain: The daemon owns every pane and session. It keeps them alive when no one is watching.
+      tech: One process on a unix socket serves JSON verbs and binary frames. It fans each pane's output out to the subscribed clients and saves sessions to disk.
+      code: {path: internal/session/daemon.go, sym: Daemon.handleConnectionOn}
+    - system: hosts
+      plain: Other machines connect over SSH or TRP (tuios://). Their panes show up beside yours.
+      tech: A host link runs over one SSH connection, or over TRP on QUIC, and multiplexes streams for verbs, pane output and file transfers.
+      code: {path: internal/federation/mux.go, sym: mux.open}
+    - system: client
+      plain: The tuios you see is a client. It can come and go while the panes keep running.
+      tech: TUIClient attaches to a session, primes each visible pane from a snapshot, and follows the output stream. It reattaches by itself when the daemon restarts.
+      code: {path: internal/session/tuiclient.go, sym: TUIClient.AttachSession}
+    - system: render
+      plain: The client draws windows, borders and the sidebar into your terminal. It sends only the cells that changed.
+      tech: Each frame composes layers of cells, diffs them against the last frame and writes the difference wrapped in synchronized output. The frame loop stops when nothing changes.
+      code: {path: internal/app/compose.go, sym: OS.composeLayers}
+    - system: layout
+      plain: The layout decides where each pane sits. You can split, stack or scroll panes.
+      tech: A split tree per workspace cuts the screen into rectangles. The daemon stores the trees, so every client of a session agrees on the layout.
+      code: {path: internal/layout/bsp.go, sym: BSPTree.ApplyLayout}
+    - system: guios
+      plain: The desktop app and the phone app show the same panes. They talk to the same daemon.
+      tech: They link the verb client and a shared pane view (appui/termview) that turns a pane's screen into rows of styled runs for a native painter.
+      code: {path: internal/appui/termview/frame.go, sym: Frame}
+    - system: agents
+      plain: AI agents in panes report what they do. tuios shows it in the sidebar and asks you when they need you.
+      tech: Agent hooks call verbs such as set-agent-state. The daemon keeps each pane's agent state and pushes it to every client's sidebar.
+      code: {path: internal/session/verb_handlers.go, sym: Daemon.verbSetAgentState}
+      feature: verb-set-agent-state
