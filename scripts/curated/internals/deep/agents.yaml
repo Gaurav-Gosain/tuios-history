@@ -1,0 +1,568 @@
+# Deep page for the agents system. Hand-written; checked against the code at rev.
+id: "agents"
+rev: "9accc5c2f"
+what: |-
+  tuios notices when a pane runs a coding agent, such as Claude Code or Codex, and tells you what it is doing. The rail shows each agent as working, waiting for you, or done. When an agent asks a question or wants approval, the question goes into one Inbox, so you do not have to look at every pane. For example, you start three agents on three tasks, go and make tea, and come back to one line that says "two done, one waits for you". Agents can also mail each other and ask you things through tuios.
+why: |-
+  A terminal shows bytes. It does not know that a program is an agent or that it waits on a person. With several agents in several panes, you lose track of which one is blocked. tuios solves this in the daemon, where the panes live: it collects claims about each pane from several sources (the agent's own hooks, its record file, escape sequences, rules matched against the screen, the process tree, silence) and keeps the best one. The main design choice is that sources are ranked. A weak guess, such as a screen rule, never overwrites what the agent said about itself. Because the daemon owns the state, every client, the phone app, the CLI and other agents see the same answer.
+how:
+  - title: "Main types"
+    text: |-
+      A state is a string type, `internal/agentstate/agentstate.go:State`: none, working, needs_input, idle, done, errored, unknown and limit_reached. Each has a row in one table with a rank for roll-ups (errored 12, needs_input 10, limit_reached 9, done 8, working 6) and a lower "seen" rank, so a finished agent stops being urgent once you look at it. `internal/agentstate/agentstate.go:Source` names who made a claim, ranked report 40, program 38, transcript 35, osc 30, screen 20, detect 10, stall 0.
+
+      A claim travels as `internal/session/agent_state.go:AgentReport`: the state, a message, the source, the harness id, and guards (`IfState`, `IfSubagent`, `SessionID`, `HarnessPID`). The result lands on the pane's `WindowState` (fields `AgentState`, `AgentMessage`, `AgentKind`, `AgentHarness`, `AgentStateAt`) inside the session state, and the daemon keeps a private `agentClaim` per window: which source holds the pane, whether a visible blocker overrode it, and the prompt hold.
+
+      Agent programs are described by data, not code. `harness/manifest.go:Manifest` is one TOML file per program (26 are bundled, a user can add or replace one): how to detect its process, screen rules, title and notification rules, where its transcript lives, how to type into it, resume it and launch it.
+  - title: "Where a state comes from"
+    text: |-
+      Every source ends in `internal/session/agent_state.go:Session.applyAgentReport`. It runs inside `internal/session/session.go:Session.mutateState`, which takes the session's `stateMu` write lock, so the check and the write are one step. The function refuses a report when the pane shows a question (ask) on top, when `IfState` does not match, when `sessionGuard` sees a nested or foreign conversation (a subagent's hook, or a second Claude Code started inside the pane), or when a higher source holds the pane. A refusal is not an error: it changes nothing and pushes nothing. The one exception is a visible blocker: a screen rule that sees a permission prompt may take a pane from a report that went quiet, and gives it back when the prompt leaves.
+
+      When a report applies, `mutateState` runs its after-steps (turn counting, settled and silence bookkeeping), increments `Version` and calls `internal/session/session.go:Session.publishState`, which sends the snapshot to every attached client once per change sequence.
+  - title: "The hook path (the fast, trusted source)"
+    text: |-
+      `tuios integration install claude-code` writes hook entries into the harness config that run `tuios agent-hook`. The harness runs that process on each event with a JSON payload on stdin. `internal/agenthook/agenthook.go:Run` gives the whole run a 500 ms deadline (`Deadline`), because some hooks block the agent's tool calls. It maps the event to a state with `internal/integration`, dials the daemon socket and calls the JSON verb set-agent-state (or agent-hook-event, which lets the daemon decide). The pane is found from --window, then `TUIOS_PANE_ID`, then the controlling terminal, then the parent processes. For agent-hook-event the daemon reads the sender's pid from the socket and its environment from /proc (`internal/session/verb_agent_hook.go:Daemon.peerHookIO`), so a sandbox that strips the environment still reports for the right pane.
+
+      A PermissionRequest can also wait: when [agents.approvals] names the harness, the hook holds for up to 120 s for an answer from the Inbox and prints the harness's own allow or deny. On a timeout, an error or a daemon restart it prints nothing and the harness asks in the pane as usual.
+  - title: "The screen path (works with no setup)"
+    text: |-
+      In the daemon, every PTY output event goes through the session event callback that `internal/session/daemon.go:Daemon.onSessionCreated` installs. For a pane with a known harness it runs a screen look at most every 250 ms (`screenScanDue`) and arms a 400 ms timer (`internal/session/agent_screen.go:PTY.armScreenSettle`) so one more look happens after output stops. A look reads the last lines of the daemon's own emulator copy under `terminalMu` (read lock) and calls `harness.Registry.Classify`, which matches the manifest's ordered rules (`internal/session/agent_screen.go:screenVerdict`). The result is a screen-ranked report. The same look also reads the transcript when due and reconciles the foreground process.
+
+      Three background goroutines cover the rest. `Daemon.agentMonitor` walks the foreground process of each pane every 2 s to spot an agent start or exit, and sleeps after a few quiet ticks. `Daemon.stallMonitor` applies the output-stall heuristic. `Daemon.silentMonitor` keeps one timer for the earliest pane that may go silent and marks it unknown. All three wait on wake latches (`idleWakes`), so an idle daemon does not tick.
+  - title: "Mail, questions and the Inbox"
+    text: |-
+      Mail is `internal/session/verb_mailbox.go:agentBus`: one in-memory `agentMailbox` per session, a byte cap with eviction, threads, and a token bucket per sender (burst 10, 30 a minute, `agentMailbox.allow`). Mail is never typed into a pane. The reader fetches it with read-agent-messages, and the text arrives fenced as untrusted data. Hooks add one line to the agent's context when unread mail waits.
+
+      ask-human (`internal/session/ask_human.go:Daemon.verbAskHuman`) opens an attention item and blocks the calling verb on a channel (`askHold.done`) until an answer, a timeout (120 s default, an hour at most) or the pane closes. Only a client that holds the human nonce from its attach reply can answer (`Daemon.verbAnswerAsk`), so an agent cannot answer its own question. Attention items, approvals and finished turns together are the Inbox.
+  - title: "From the daemon to your screen"
+    text: |-
+      The client never asks "what are the agents doing". It receives every session state push on `StateSyncChan` and rebuilds the session tree. `internal/app/render_sidebar.go:OS.agentEntries` makes one rail row per window with a non-empty agent state, and the cockpit (`internal/app/cockpit.go:cockpitState`, Ctrl+B i) groups the same rows with the Inbox items. When an agent settles, the daemon fires the after-settle hook (`Daemon.fireSettleHook`) and the push notifier (`pushNotifier`) sends a phone notification if one is set up. `tuios mcp` (`internal/mcp/tools.go:buildTools`) builds MCP tools from the same verb table.
+  - title: "Lifecycle and concurrency"
+    text: |-
+      Agent state is daemon memory and part of the session state, so a live upgrade hands it to the new daemon with the panes, together with the mail (`handoffMail`). A plain restart drops open asks (the waiting caller gets a shutdown status) and unread mail. Mail that is evicted from a full mailbox goes to an archive file per session unless [agents] archive = false. Locks: `Session.stateMu` guards the window list and the claims, `agentBus.mu` guards mail, `PTY.terminalMu` guards the emulator a screen look reads, and `PTY.screenSettleMu` guards the settle timer. A screen look holds `terminalMu` (read) only while it copies the tail text, never while it classifies.
+refs:
+  - path: "internal/agentstate/agentstate.go"
+    line: 10
+    sym: "State"
+    why: "The eight states and their wire names."
+  - path: "internal/agentstate/agentstate.go"
+    line: 127
+    sym: "Source"
+    why: "Who may claim a state, and how the sources rank."
+  - path: "internal/session/agent_state.go"
+    line: 46
+    sym: "AgentReport"
+    why: "One claim on a pane, with its guards."
+  - path: "internal/session/agent_state.go"
+    line: 256
+    sym: "Session.applyAgentReport"
+    why: "The one place a claim is checked and written."
+  - path: "internal/session/agent_state.go"
+    line: 190
+    sym: "sessionGuard"
+    why: "Refuses a report from a nested or foreign conversation."
+  - path: "internal/session/session.go"
+    line: 3124
+    sym: "Session.mutateState"
+    why: "Every state change bumps the version and pushes."
+  - path: "internal/session/session.go"
+    line: 1877
+    sym: "Session.publishState"
+    why: "Hands the new snapshot to the clients, once per change."
+  - path: "internal/agenthook/agenthook.go"
+    line: 112
+    sym: "Run"
+    why: "A hook run with a 500 ms deadline."
+  - path: "internal/agenthook/agenthook.go"
+    line: 28
+    sym: "Deadline"
+    why: "The hook gives up after this."
+  - path: "internal/session/verb_agent_hook.go"
+    line: 60
+    sym: "Daemon.peerHookIO"
+    why: "Finds the pane of a hook from the sender process environment."
+  - path: "internal/session/agent_screen.go"
+    line: 14
+    sym: "screenVerdict"
+    why: "Matches the screen rules of a harness against the pane text."
+  - path: "internal/session/agent_screen.go"
+    line: 120
+    sym: "PTY.armScreenSettle"
+    why: "A 400 ms look after output stops."
+  - path: "internal/session/daemon.go"
+    line: 868
+    sym: "Daemon.onSessionCreated"
+    why: "Wires PTY output to the screen look."
+  - path: "internal/session/daemon.go"
+    line: 1968
+    sym: "Daemon.agentMonitor"
+    why: "Foreground process detection, every 2 s while busy."
+  - path: "internal/session/daemon.go"
+    line: 2101
+    sym: "Daemon.stallMonitor"
+    why: "The output stall heuristic."
+  - path: "internal/session/agent_silent.go"
+    line: 123
+    sym: "Daemon.silentMonitor"
+    why: "Marks a quiet agent as unknown, on one timer."
+  - path: "harness/manifest.go"
+    line: 19
+    sym: "Manifest"
+    why: "One TOML file per agent program."
+  - path: "harness/classify.go"
+    line: 17
+    sym: "Registry.Classify"
+    why: "Screen rule matching for one harness."
+  - path: "internal/session/verb_mailbox.go"
+    line: 221
+    sym: "agentBus"
+    why: "Mail between panes, in memory, per session."
+  - path: "internal/session/verb_mailbox.go"
+    line: 292
+    sym: "agentMailbox.allow"
+    why: "A token bucket per sender: 10 at once, 30 a minute."
+  - path: "internal/session/ask_human.go"
+    line: 258
+    sym: "Daemon.verbAskHuman"
+    why: "A question to the person that blocks the caller."
+  - path: "internal/session/ask_human.go"
+    line: 429
+    sym: "Daemon.verbAnswerAsk"
+    why: "Only a holder of the human nonce answers."
+  - path: "internal/session/agent_settle.go"
+    line: 93
+    sym: "Daemon.fireSettleHook"
+    why: "Runs the after-settle hook when an agent comes to rest."
+  - path: "internal/session/daemon_notify.go"
+    line: 20
+    sym: "pushNotifier"
+    why: "Sends phone notifications for agent events."
+  - path: "internal/app/render_sidebar.go"
+    line: 1968
+    sym: "OS.agentEntries"
+    why: "Turns the session tree into rail rows."
+  - path: "internal/app/cockpit.go"
+    line: 93
+    sym: "cockpitState"
+    why: "The cockpit: Inbox, agents view and board."
+  - path: "internal/mcp/tools.go"
+    line: 143
+    sym: "buildTools"
+    why: "Serves the verbs as MCP tools."
+ties:
+  - system: "daemon"
+    dir: "both"
+    via:
+      - "set-agent-state"
+      - "agent-hook-event"
+      - "Session.mutateState"
+      - "Session.publishState"
+    mode: "sync"
+    critical: true
+    text: |-
+      Agent state lives in the daemon session state. Hooks and agents call verbs on the daemon socket, and every applied report goes through mutateState, which bumps the version and pushes the state to clients.
+  - system: "pty"
+    dir: "in"
+    via:
+      - "EventOutput"
+      - "PTY.armScreenSettle"
+    mode: "async"
+    critical: false
+    text: |-
+      Each output event of a pane with a known harness schedules a screen look (at most every 250 ms, plus one 400 ms after output stops). The process tree of the PTY tells the detector which program runs in the foreground.
+  - system: "vt"
+    dir: "out"
+    via:
+      - "PTY.tailText"
+      - "TailText"
+    mode: "sync"
+    critical: false
+    text: |-
+      A screen look reads the last lines of the daemon's emulator copy of the pane under a read lock, then classifies them outside the lock.
+  - system: "client"
+    dir: "out"
+    via:
+      - "StateSyncChan"
+      - "StateSyncMsg"
+    mode: "async"
+    critical: false
+    text: "The client gets agent state only through state pushes. It never polls."
+  - system: "sidebar"
+    dir: "out"
+    via:
+      - "OS.agentEntries"
+      - "sidebarAgentEntry"
+    mode: "sync"
+    critical: false
+    text: |-
+      The rail builds one agent row per window with an agent state, from the session tree the client rebuilt after a push.
+  - system: "input"
+    dir: "in"
+    via:
+      - "Ctrl+B i"
+      - "key-inbox-allow"
+      - "answer-ask"
+    mode: "sync"
+    critical: false
+    text: |-
+      Keys in the cockpit move through the Inbox and answer items. An answer goes back to the daemon as answer-ask or respond with the client human nonce.
+  - system: "config"
+    dir: "in"
+    via:
+      - "[agents]"
+      - "[notifications.agent]"
+      - "[agents.approvals]"
+    mode: "sync"
+    critical: false
+    text: |-
+      Detection, silence timing, approvals, notifications and the cockpit look are config options, read at start and on reload.
+  - system: "plugins"
+    dir: "out"
+    via:
+      - "hooks.AfterSettle"
+      - "Daemon.fireSettleHook"
+    mode: "async"
+    critical: false
+    text: |-
+      When an agent comes to rest, the daemon runs your after-settle hook command with the pane and worktree in its environment.
+  - system: "mobile"
+    dir: "out"
+    via:
+      - "pushNotifier"
+      - "pushnotify.Message"
+    mode: "async"
+    critical: false
+    text: |-
+      Agent events become phone notifications through the push notifier, with rate limits and quiet hours.
+  - system: "hosts"
+    dir: "both"
+    via:
+      - "set-agent-state over a host link"
+      - "list-agents"
+    mode: "async"
+    critical: false
+    text: |-
+      Agents on another machine report to that machine daemon. The rail shows them through the host link, and the cockpit lists them with their host.
+  - system: "sessions"
+    dir: "both"
+    via:
+      - "resume-agent"
+      - "progresume"
+    mode: "sync"
+    critical: false
+    text: |-
+      A restored session can reopen the conversation each agent had, with the resume command from its manifest.
+  - system: "cli"
+    dir: "in"
+    via:
+      - "tuios agent-hook"
+      - "tuios ask-human"
+      - "tuios send-agent-message"
+    mode: "sync"
+    critical: false
+    text: |-
+      About 90 commands reach agent features. Each is a thin client of one or more verbs.
+  - system: "render"
+    dir: "out"
+    via:
+      - "chromekit"
+      - "overlay"
+    mode: "sync"
+    critical: false
+    text: "The cockpit and the Inbox draw with the shared chrome kit and overlays."
+surfaces:
+  commands:
+    - "cmd-agent-hook"
+    - "cmd-ask-human"
+    - "cmd-list-agents"
+    - "cmd-list-attention"
+    - "cmd-integration-install"
+    - "cmd-fan"
+    - "cmd-delegate"
+    - "cmd-mcp"
+    - "cmd-agent-log"
+    - "cmd-agent-proto"
+  verbs:
+    - "verb-agent-hook-event"
+    - "verb-ask-human"
+    - "verb-answer-ask"
+    - "verb-list-agents"
+    - "verb-read-agent-messages"
+    - "verb-get-agent-state"
+  keys:
+    - "key-mail"
+    - "key-agent-reply"
+    - "key-inbox-allow"
+    - "key-inbox-dismiss"
+    - "key-inbox-board"
+  config:
+    - "cfg-agents--enabled"
+    - "cfg-agents--ask-wait-seconds"
+    - "cfg-notifications--agent--enabled"
+    - "cfg-notifications--agent--states--needs-input"
+  sidebar: []
+  text: |-
+    Most people meet it as the agents section of the rail and the cockpit (Ctrl+B i). Agents meet it through tuios --skill and the hooks that tuios integration install writes.
+numbers:
+  - metric: "Machine code of its source files"
+    value: 5.09
+    unit: "MB"
+    how: |-
+      go tool nm and addr2line over a linux/amd64 build, text symbols mapped to files by the system paths. This is 24% of the tuios-owned machine code, the largest system.
+    rev: "9accc5c2f"
+  - metric: "Screen rule match, Claude Code fixture"
+    value: 52
+    unit: "µs/op, 18 allocs, 4.6 KB"
+    how: |-
+      go test -bench Classify -benchmem in tuios.dev/harness, best of 3, GOMAXPROCS=6. It runs at most every 250 ms per busy agent pane.
+    rev: "9accc5c2f"
+  - metric: "Screen rule match, Kiro fixture"
+    value: 16
+    unit: "µs/op, 4 allocs"
+    how: "Same benchmark, smallest rule set."
+    rev: "9accc5c2f"
+  - metric: "Agent goroutines in an idle daemon"
+    value: 3
+    unit: "goroutines"
+    how: |-
+      pprof goroutine profile of a scratch daemon with 10 idle shells: agentMonitor, stallMonitor and silentMonitor, plus the push notifier pair. None of them tick while nothing changes.
+    rev: "9accc5c2f"
+  - metric: "Re-arm the screen settle timer per output chunk"
+    value: 70
+    unit: "ns/op, 0 allocs"
+    how: "go test -bench ScreenSettleArm -benchmem ./internal/session, best of 3."
+    rev: "9accc5c2f"
+  - metric: "One foreground detection pass"
+    value: 0.64
+    unit: "ms for 8 panes, 2.1 ms for 32"
+    how: |-
+      go test -bench AgentDetectScanLockWait ./internal/session, best of 3. Readers wait on the state lock 1 to 3 µs on average.
+    rev: "9accc5c2f"
+failure:
+  - when: "The daemon is slow, restarting or gone while a hook runs"
+    then: |-
+      tuios agent-hook gives up after 500 ms and exits 0 with no output, which a harness reads as "no opinion". The agent keeps working.
+    recover: |-
+      The next hook event reports again. The screen tier keeps the rail roughly right meanwhile.
+  - when: "No hooks are installed"
+    then: |-
+      State comes from screen rules, the title, OSC marks and the process tree. It is slower and less exact.
+    recover: |-
+      tuios integration install HARNESS adds the hooks. tuios doctor names a missing one.
+  - when: "The agent goes quiet with no rule that matches"
+    then: |-
+      After the silence timeout the pane shows unknown, not idle, so the rail never claims nothing needs you when it cannot tell.
+    recover: "The next report or matching screen rule sets the state again."
+  - when: "A nested agent or a second conversation reports into the pane"
+    then: |-
+      sessionGuard refuses it as a foreign session, so a subagent does not mark the parent done.
+    recover: |-
+      A SessionStart from the same harness process (a /clear or /resume) may take the pane over.
+  - when: "The daemon restarts (not a live upgrade)"
+    then: |-
+      Open asks end with a shutdown status and unread mail is lost. Panes and their programs survive only a live upgrade.
+    recover: |-
+      Callers see the status and can ask again. Hooks report fresh state on the next event.
+history:
+  - date: "2026-08-09"
+    version: "v0.8.0"
+    text: |-
+      Per-pane agent state: the model, the set-agent-state verb and a reference hook shim.
+  - date: "2026-08-12"
+    version: "v0.8.0"
+    text: |-
+      Ranked sources replace a single ownership flag, so a screen guess can no longer overwrite a report.
+  - date: "2026-09-23"
+    version: "v0.8.0"
+    text: |-
+      tuios agent-hook and tuios integration install: one command per harness to report state.
+  - date: "2026-09-27"
+    version: "v0.8.0"
+    text: |-
+      Release with agent state, the Inbox, approvals with risk rules, agent mail and the agent skill.
+  - date: "2026-10-01"
+    version: "v0.8.5"
+    pr: 307
+    text: "Subagents are tracked per pane."
+  - date: "2026-10-10"
+    version: "v0.9.3"
+    pr: 619
+    text: "Subagents get their own rows on the rail."
+  - date: "2026-10-19"
+    version: "v0.11.0"
+    pr: 900
+    text: "Transcripts (threads) read for eight harnesses."
+  - date: "2026-10-22"
+    version: "v0.11.0"
+    pr: 960
+    text: "Fans: one prompt to several agents, each in its own git worktree."
+  - date: "2026-10-25"
+    version: "v0.11.0"
+    text: |-
+      The agent cockpit puts the Inbox, the agents view and the board in one place. Mail is fenced as data, never as instructions.
+  - date: "2026-11-15"
+    version: "v0.13.2"
+    pr: 2107
+    text: "An answer moves you to the next agent that needs you."
+glossary:
+  - term: "Harness"
+    text: "An agent program, such as Claude Code or Codex, described by one TOML manifest."
+  - term: "Hook"
+    text: |-
+      A command the harness runs on an event. tuios installs one that runs tuios agent-hook.
+  - term: "Source"
+    text: |-
+      Who made a claim about a pane: report, program, transcript, osc, screen, detect or stall.
+  - term: "Claim"
+    text: "The source that holds a pane state now. A lower source cannot take it."
+  - term: "Inbox"
+    text: "Every question, approval and finished turn that waits for you, in all sessions."
+  - term: "Human nonce"
+    text: |-
+      A secret each attached client gets. Only a holder can answer an ask, so agents cannot answer themselves.
+  - term: "Settle"
+    text: "An agent comes to rest. The daemon can run a hook and send a notification."
+  - term: "Fan"
+    text: "One prompt sent to several agents, each in its own worktree, to compare results."
+sequences:
+  - id: "hook-to-rail"
+    title: "A Claude Code hook turns the rail row to waiting"
+    participants:
+      - id: "cc"
+        label: "Claude Code"
+        system: "agents"
+      - id: "hook"
+        label: "tuios agent-hook"
+        system: "agents"
+      - id: "daemon"
+        label: "Daemon"
+        system: "daemon"
+      - id: "client"
+        label: "Client"
+        system: "client"
+      - id: "rail"
+        label: "Rail"
+        system: "sidebar"
+    steps:
+      - from: "cc"
+        to: "hook"
+        msg: "PermissionRequest JSON"
+        note: "stdin, one process per event"
+        code:
+          path: "internal/agenthook/agenthook.go"
+          line: 112
+          sym: "Run"
+      - from: "hook"
+        to: "daemon"
+        msg: "set-agent-state needs_input"
+        note: "JSON line on the unix socket, 500 ms budget"
+      - from: "daemon"
+        to: "daemon"
+        msg: "applyAgentReport"
+        note: "rank and guards, under stateMu"
+        code:
+          path: "internal/session/agent_state.go"
+          line: 256
+          sym: "Session.applyAgentReport"
+      - from: "daemon"
+        to: "client"
+        msg: "state push (Version+1)"
+        code:
+          path: "internal/session/session.go"
+          line: 1877
+          sym: "Session.publishState"
+      - from: "client"
+        to: "rail"
+        msg: "agentEntries"
+        note: "row turns to waiting"
+        code:
+          path: "internal/app/render_sidebar.go"
+          line: 1968
+          sym: "OS.agentEntries"
+      - from: "hook"
+        to: "cc"
+        msg: "allow or nothing"
+        note: "only if the Inbox answered in time"
+  - id: "screen-look"
+    title: "No hooks: the screen tells the state"
+    participants:
+      - id: "pty"
+        label: "PTY reader"
+        system: "pty"
+      - id: "daemon"
+        label: "Daemon"
+        system: "daemon"
+      - id: "vt"
+        label: "Pane emulator"
+        system: "vt"
+      - id: "harness"
+        label: "Harness rules"
+        system: "agents"
+    steps:
+      - from: "pty"
+        to: "daemon"
+        msg: "EventOutput"
+        note: "per output chunk"
+      - from: "daemon"
+        to: "daemon"
+        msg: "arm 400 ms settle"
+        code:
+          path: "internal/session/agent_screen.go"
+          line: 120
+          sym: "PTY.armScreenSettle"
+      - from: "daemon"
+        to: "vt"
+        msg: "TailText(n)"
+        note: "read lock, copy only"
+      - from: "daemon"
+        to: "harness"
+        msg: "Classify(tail)"
+        code:
+          path: "internal/session/agent_screen.go"
+          line: 14
+          sym: "screenVerdict"
+      - from: "daemon"
+        to: "daemon"
+        msg: "report, source=screen"
+        note: "refused if a report holds the pane"
+  - id: "ask-human"
+    title: "An agent asks you a question"
+    participants:
+      - id: "agent"
+        label: "Agent"
+        system: "agents"
+      - id: "daemon"
+        label: "Daemon"
+        system: "daemon"
+      - id: "client"
+        label: "Cockpit"
+        system: "client"
+      - id: "you"
+        label: "You"
+        system: "input"
+    steps:
+      - from: "agent"
+        to: "daemon"
+        msg: "ask-human"
+        note: "the call blocks"
+        code:
+          path: "internal/session/ask_human.go"
+          line: 258
+          sym: "Daemon.verbAskHuman"
+      - from: "daemon"
+        to: "client"
+        msg: "Inbox item"
+        note: "attention event and state push"
+      - from: "you"
+        to: "client"
+        msg: "pick an option"
+      - from: "client"
+        to: "daemon"
+        msg: "answer-ask + nonce"
+        code:
+          path: "internal/session/ask_human.go"
+          line: 429
+          sym: "Daemon.verbAnswerAsk"
+      - from: "daemon"
+        to: "agent"
+        msg: "answer"
+        note: "the blocked call returns"
