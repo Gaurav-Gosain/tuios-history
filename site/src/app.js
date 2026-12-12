@@ -100,7 +100,7 @@ async function main() {
   S.reduced = reduced;
   // the internals mode stays behind ?internals until its dataset is final
   S.inside = params.has('internals') || params.get('mode') === 'internals' || location.hash.startsWith('#internals');
-  if (S.inside) document.getElementById('m-inside').hidden = false;
+  document.getElementById('m-inside').hidden = false;
   // the 3D Tilly mesh, loaded after the first frame; the sprite stays for
   // reduced motion and until the mesh arrives
   let tilly3d = false;

@@ -84,7 +84,8 @@ ENV.update(XDG_CONFIG_HOME=str(XDG / "config"), XDG_DATA_HOME=str(XDG / "data"),
            XDG_RUNTIME_DIR=str(XDG / "run"), NO_COLOR="1")
 
 BIN = CACHE / f"tuios-{SHA[:12]}"
-if not BIN.exists():
+# build the binary only when a cached dump for this commit is missing
+if not BIN.exists() and not all((CACHE / f"{n}-{SHA[:12]}.json").exists() for n in ("help", "keys", "options", "verbs", "manifests")):
     print("building tuios", file=sys.stderr)
     for old in CACHE.glob("tuios-*"):
         old.unlink()
@@ -305,18 +306,40 @@ for d, c in by_dir.items():
 IMPORT_RX = re.compile(r'^import \(\n(.*?)^\)|^import (?:\w+ )?"([^"]+)"', re.S | re.M)
 edge_count = collections.Counter()
 edge_pkgs = collections.defaultdict(set)
+# what crosses an import edge: the exported names the importing file uses
+edge_syms = collections.defaultdict(collections.Counter)
+SPEC_RX = re.compile(r'^\s*([\w.]+\s+)?"([^"]+)"', re.M)
+pkg_names = {}
+
+
+def pkg_name(d):
+    if d not in pkg_names:
+        name = os.path.basename(d)
+        for f in file_sys:
+            if os.path.dirname(f) == d and not f.endswith("_test.go"):
+                m = re.search(r"^package (\w+)", text(f) or "", re.M)
+                if m:
+                    name = m.group(1)
+                    break
+        pkg_names[d] = name
+    return pkg_names[d]
 deps = collections.defaultdict(collections.Counter)
 for f, sid in file_sys.items():
     t = text(f) or ""
     for m in IMPORT_RX.finditer(t):
-        imps = re.findall(r'"([^"]+)"', m.group(1)) if m.group(1) else [m.group(2)]
-        for imp in imps:
+        specs = SPEC_RX.findall(m.group(1)) if m.group(1) else [("", m.group(2))]
+        for alias, imp in specs:
+            alias = (alias or "").strip()
             d = import_dir(imp)
             if d is not None:
                 to = dir_sys.get(d)
                 if to and to != sid:
                     edge_count[(sid, to)] += 1
                     edge_pkgs[(sid, to)].add(d)
+                    if alias not in ("_", "."):
+                        local = alias or pkg_name(d)
+                        for sym in re.findall(r"\b" + re.escape(local) + r"\.([A-Z]\w*)", t):
+                            edge_syms[(sid, to)][local + "." + sym] += 1
             elif "." in imp.split("/")[0]:
                 deps[sid]["/".join(imp.split("/")[:3])] += 1
 
@@ -994,13 +1017,21 @@ for s in systems_cur:
 # ---------------------------------------------------------------- edges out
 edges = []
 helper_use = collections.Counter()
+curated_edges = load_yaml("edges.yaml") or []
+curated_pairs = {(e.get("from"), e.get("to")) for e in curated_edges}
 for (a, b), n in sorted(edge_count.items(), key=lambda x: -x[1]):
     if b == "toolkit":
         helper_use[a] += n
         continue
-    edges.append({"from": a, "to": b, "kind": "calls", "weight": n,
-                  "label": "imports " + ", ".join(sorted(edge_pkgs[(a, b)])[:4]) + (" and more" if len(edge_pkgs[(a, b)]) > 4 else "")})
-for e in load_yaml("edges.yaml") or []:
+    # a curated edge says more than the import graph, and a bare import says nothing
+    if (a, b) in curated_pairs:
+        continue
+    top = [s for s, _ in edge_syms[(a, b)].most_common(3)]
+    if not top:
+        continue
+    edges.append({"from": a, "to": b, "kind": "calls", "weight": n, "label": ", ".join(top),
+                  "symbols": [s for s, _ in edge_syms[(a, b)].most_common(8)]})
+for e in curated_edges:
     for k in ("from", "to"):
         if e[k] not in SYS:
             problems.append(f"edge {e}: unknown system {e[k]}")

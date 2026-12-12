@@ -266,7 +266,7 @@ export function createUI(ctx) {
     if (k === '?') { $('keys').hidden = !$('keys').hidden; return; }
     if (k === 'Escape') { $('keys').hidden = true; hideDetail(); return; }
     if (k === '/') { ev.preventDefault(); if (S.mode === 'internals') { $('iq').focus(); return; } if (S.mode !== 'explore') ctx.setMode('explore'); $('q').focus(); return; }
-    if (k === 'i' && S.inside && S.mode !== 'internals') { ctx.setMode('internals'); return; }
+    if (k === 'i' && S.mode !== 'internals') { ctx.setMode('internals'); return; }
     if (k === 'e' && S.mode !== 'explore') { ctx.setMode('explore'); return; }
     if ((k === 's' && S.mode === 'explore' && ev.shiftKey) || (k === 's' && S.mode !== 'explore')) { ctx.setMode('story'); return; }
     if (S.mode === 'story') {
