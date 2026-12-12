@@ -39,6 +39,15 @@ var (
 	tAnchor     [3]float32 // feet point in samples, and the scale in samples per unit
 )
 
+// tillyPartID gives each part its own id so the outline can find where one
+// part covers another. The rods get their own id.
+func tillyPartID(m, part uint8) int32 {
+	if m == 1 {
+		return 7
+	}
+	return int32(part)
+}
+
 func isTilly(id int32) bool { return id >= tillyID && id < tillyEnd }
 
 // Sticker colours: the shell runs from a light top to a deeper bottom.
@@ -100,6 +109,12 @@ func setTillyMesh(n int32) int32 {
 	}
 	tvN, ttN = nv, nt
 	thicken()
+	// flatten the shell bottom so only the feet hang below it
+	for k := 0; k < nv; k++ {
+		if tPart[k] == 0 && tPos[k*3+1] < 0.36 {
+			tPos[k*3+1] = 0.36
+		}
+	}
 	return int32(nt)
 }
 
@@ -285,7 +300,7 @@ func tilly3D(t float32) {
 			}
 			col = shade(col, k)
 		}
-		tri(tSX[a], tSY[a], tSZ[a], tSX[b], tSY[b], tSZ[b], tSX[c], tSY[c], tSZ[c], col, tillyID+int32(tPart[a]), faceEnd)
+		tri(tSX[a], tSY[a], tSZ[a], tSX[b], tSY[b], tSZ[b], tSX[c], tSY[c], tSZ[c], col, tillyID+tillyPartID(m, tPart[a]), faceEnd)
 	}
 	paintOver = true
 	tillyFace(&q, t)
@@ -369,6 +384,9 @@ func quadXY(q *pose, x0, y0, x1, y1, z float32, col uint32) {
 func tillySample(i, x, y int, sky0, sky1, outline uint32) uint32 {
 	id := sid[i]
 	if isTilly(id) {
+		if id == tillyID && corner(i, x, y) {
+			return inkCol // round the outer corners
+		}
 		for _, j := range [4]int{i - 1, i + 1, i - sw, i + sw} {
 			if j < 0 || j >= len(sid) || !isTilly(sid[j]) || sid[j] == id {
 				continue
@@ -379,16 +397,33 @@ func tillySample(i, x, y int, sky0, sky1, outline uint32) uint32 {
 		}
 		return scol[i]
 	}
-	for _, j := range [8]int{i - 1, i + 1, i - sw, i + sw, i - sw - 1, i - sw + 1, i + sw - 1, i + sw + 1} {
+	// a dark halo one cell wide keeps her apart from the city behind her
+	for _, j := range [6]int{i - 1, i + 1, i - sw, i + sw, i - 2*sw, i + 2*sw} {
 		if j >= 0 && j < len(sid) && isTilly(sid[j]) {
 			return inkCol
 		}
 	}
 	c := sampleColour(i, x, y, sky0, sky1, outline)
+	if sid[i] != 0 {
+		// dim the blocks behind her, fading out past her box
+		dc := float32(max(tBox[0]-x, x-tBox[2], 0)) / 5
+		dr := float32(max(tBox[1]-y/2, y/2-tBox[3], 0)) / 3
+		if k := 1 - max(dc, dr); k > 0 {
+			c = mix(c, pal[pCrust], 0.8*k)
+		}
+	}
 	dx := (float32(x) + 0.5 - tAnchor[0]) / (tAnchor[2] * 1.15)
 	dy := (float32(y) + 0.5 - tAnchor[1]) / (tAnchor[2] * 0.22)
 	if d := dx*dx + dy*dy; d < 1 {
 		c = mix(c, pal[pCrust], 0.55*(1-d))
 	}
 	return c
+}
+
+// corner reports a sample on a convex corner of a solid part: two touching
+// sides are empty and the two opposite sides are filled.
+func corner(i, x, y int) bool {
+	in := func(j int) bool { return j >= 0 && j < len(sid) && isTilly(sid[j]) }
+	l, r, u, d := x > 0 && in(i-1), x < sw-1 && in(i+1), in(i-sw), in(i+sw)
+	return (!l && !u && r && d) || (!r && !u && l && d) || (!l && !d && r && u) || (!r && !d && l && u)
 }

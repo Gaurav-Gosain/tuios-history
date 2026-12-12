@@ -153,7 +153,7 @@ func shadeCells(t float32) {
 			if sid[ib] != 0 && (sid[ia] == 0 || depth[ib] < depth[ia]) {
 				pick[ci] = sid[ib]
 			}
-			if tDrawn && c >= tBox[0] && c <= tBox[2] && r >= tBox[1] && r <= tBox[3]+1 {
+			if tDrawn && c >= tBox[0]-5 && c <= tBox[2]+5 && r >= tBox[1]-3 && r <= tBox[3]+3 {
 				put(c, r, gUpper, tillySample(ia, c, r*2, sky0, sky1, outline), tillySample(ib, c, r*2+1, sky0, sky1, outline), 0)
 				if isTilly(sid[ia]) || isTilly(sid[ib]) {
 					pick[ci] = tillyID

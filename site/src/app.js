@@ -103,7 +103,7 @@ async function main() {
   // the 3D Tilly mesh, loaded after the first frame; the sprite stays for
   // reduced motion and until the mesh arrives
   let tilly3d = false;
-  if (!reduced && params.has('tilly3d')) fetch('img/tilly3d/tilly.bin').then(r => r.ok ? r.arrayBuffer() : null).then(ab => {
+  if (!reduced && !params.has('flat')) fetch('img/tilly3d/tilly.bin').then(r => r.ok ? r.arrayBuffer() : null).then(ab => {
     if (!ab || ab.byteLength > 96 * 1024) return;
     eng.u8(14, ab.byteLength).set(new Uint8Array(ab));
     tilly3d = e.setTillyMesh(ab.byteLength) > 0; S.dirty = true;
