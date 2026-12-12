@@ -203,22 +203,64 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   }
   function tiesView(s, dp) {
     const ts = tiesOf(s, dp).sort((a, b) => (b.critical ? 1 : 0) - (a.critical ? 1 : 0) || (b.weight || 0) - (a.weight || 0));
-    const ins = ts.filter(t => t.dir !== 'out'), outs = ts.filter(t => t.dir === 'out');
-    const pad = (x, n) => x.length > n ? x.slice(0, n - 1) + '…' : x + ' '.repeat(n - x.length);
+    const nm = (t) => SHORT[t.other.id] || t.other.name, lab = (t) => String(t.first ?? t.over ?? '').split(/;\s*/)[0];
+    // wrap a label into lines of at most n characters, breaking after separators, never cutting it short
+    const wrap = (x, n) => {
+      const out = []; let cur = '';
+      for (const w of x.split(/(?<=[\s.,/-])/)) {
+        if (cur && (cur + w).trimEnd().length > n) { out.push(cur.trimEnd()); cur = ''; }
+        let p = w; while (p.length > n) { out.push(p.slice(0, n)); p = p.slice(n); }
+        cur += p;
+      }
+      if (cur.trim() || !out.length) out.push(cur.trimEnd());
+      return out;
+    };
+    const body = document.getElementById('inside-body');
+    const fs = parseFloat(getComputedStyle(body || document.body).fontSize) || 13;
+    // the panel width is known from the layout, before the panel has finished growing
+    const pw = innerWidth < 760 ? innerWidth - 16 : Math.min(760, innerWidth * 0.52);
+    const avail = Math.max(30, Math.floor((pw - 60) / (fs * 0.6)));
     const name = SHORT[s.id] || s.name, bw = name.length + 4;
-    const rows = Math.max(ins.length, outs.length, 3);
+    const btn = (i, txt) => '<button class="tie" data-tie="' + i + '">' + esc(txt) + '</button>';
+    const ins = ts.filter(t => t.dir !== 'out'), outs = ts.filter(t => t.dir === 'out');
+    const nW = Math.max(4, ...ts.map(t => nm(t).length));
+    const longest = Math.max(6, ...ts.map(t => lab(t).length));
+    const two = 2 * (nW + 1) + bw + 2 * 8 <= avail;
     let g = '';
-    for (let r = 0; r < rows; r++) {
-      const a = ins[r], b = outs[r];
-      const left = a ? '<button class="tie" data-tie="' + ts.indexOf(a) + '">' + esc(pad(SHORT[a.other.id] || a.other.name, 10)) + (a.dir === 'both' ? ' ◀' : ' ─') + esc(pad(' ' + (a.first ?? a.over ?? '') + ' ', 18).replace(/ /g, '─')) + '▶</button>' : ' '.repeat(31);
-      const mid = r === 0 ? '┌' + '─'.repeat(bw - 2) + '┐' : r === 1 ? '│ ' + '<b>' + esc(name) + '</b>' + ' │' : r === 2 ? '└' + '─'.repeat(bw - 2) + '┘' : ' '.repeat(bw);
-      const right = b ? '<button class="tie" data-tie="' + ts.indexOf(b) + '">─' + esc(pad(' ' + (b.first ?? b.over ?? '') + ' ', 18).replace(/ /g, '─')) + '▶ ' + esc(SHORT[b.other.id] || b.other.name) + '</button>' : '';
-      g += left + ' ' + mid + ' ' + right + '\n';
+    if (two) {
+      // two sides: callers on the left, callees on the right, one closed box between
+      const A = Math.max(8, Math.min(longest + 4, Math.floor((avail - 2 * (nW + 1) - bw) / 2)));
+      const side = (list, left) => list.flatMap(t => {
+        const ls = wrap(lab(t), A - 4), i = ts.indexOf(t);
+        return ls.map((l, k) => {
+          if (k) return { i, txt: left ? ' '.repeat(nW + 1) + ' ' + l.padEnd(A - 1) : ' ' + l.padEnd(A - 1) + ' ' + ' '.repeat(nW), join: false };
+          const line = (left && t.dir === 'both' ? '<' : '─') + ' ' + l + ' ' + '─'.repeat(Math.max(0, A - l.length - 4)) + (left || t.dir !== 'both' ? '>' : '─');
+          return { i, txt: left ? nm(t).padEnd(nW) + ' ' + line : line + ' ' + nm(t), join: true };
+        });
+      });
+      const L = side(ins, true), R = side(outs, false), H = Math.max(L.length, R.length, 1) + 2, mid = Math.floor(H / 2);
+      const blankL = ' '.repeat(nW + 1 + A);
+      for (let r = 0; r < H; r++) {
+        const a = r > 0 ? L[r - 1] : null, b = r > 0 ? R[r - 1] : null;
+        const top = r === 0, bot = r === H - 1;
+        const lEdge = top ? '┌' : bot ? '└' : a?.join ? '┤' : '│', rEdge = top ? '┐' : bot ? '┘' : b?.join ? '├' : '│';
+        const inner = top || bot ? '─'.repeat(bw - 2) : r === mid ? ' <b>' + esc(name) + '</b> ' : ' '.repeat(bw - 2);
+        g += (a ? btn(a.i, a.txt) : blankL) + lEdge + inner + rEdge + (b ? btn(b.i, b.txt) : '') + '\n';
+      }
+    } else {
+      // narrow: the box on top, then one line per tie with its label wrapped beneath
+      g += '┌' + '─'.repeat(bw - 2) + '┐\n│ <b>' + esc(name) + '</b> │\n└┬' + '─'.repeat(bw - 3) + '┘\n';
+      ts.forEach((t, i) => {
+        const last = i === ts.length - 1, arrow = t.dir === 'in' ? '<──' : t.dir === 'both' ? '<─>' : '──>';
+        g += ' ' + (last ? '└' : '├') + btn(i, arrow + ' ' + nm(t)) + '\n';
+        for (const l of wrap(lab(t), avail - 8)) g += ' ' + (last ? ' ' : '│') + '     ' + btn(i, l) + '\n';
+      });
     }
-    let h = '<p class="muted">Left: what calls in, or talks both ways. Right: what it calls. Click a line to see what crosses it.</p><pre class="graph">' + g + '</pre><div id="tie-detail"></div>';
+    let h = '<p class="muted">' + (two ? 'Left: what calls in, or talks both ways. Right: what it calls.' : 'An arrow to the left calls in. An arrow to the right is called.') + ' Click a line to see what crosses it.</p><pre class="graph">' + g + '</pre><div id="tie-detail"></div>';
     h += '<ul class="ties">' + ts.map((t, i) => '<li><button class="lnk" data-tie="' + i + '">' + (t.dir === 'in' ? '&larr; ' : t.dir === 'both' ? '&harr; ' : '&rarr; ') + esc(t.other.name) + '</button> <span class="muted">' + esc(t.over) + '</span></li>').join('') + '</ul>';
     return h;
   }
+
   function tieDetail(s, i) {
     const t = tiesOf(s, deep.get(s.id))[i]; if (!t) return '';
     return '<div class="tiebox"><p><b>' + esc(s.name) + '</b> ' + (t.dir === 'in' ? '&larr;' : t.dir === 'both' ? '&harr;' : '&rarr;') + ' ' + sysLink(t.other) + '</p>'
