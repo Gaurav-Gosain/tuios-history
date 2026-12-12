@@ -27,7 +27,7 @@ kbd { font: inherit; border: 1px solid var(--s1); border-bottom-width: 2px; bord
 .brand .wm { height: 22px; width: auto; }
 .crumb { color: var(--o0); }
 .crumb::before { content: "/ "; }
-.modes { display: flex; gap: 4px; margin-left: 8px; }
+.modes { display: flex; gap: 8px; margin-left: 8px; }
 .try { margin-left: auto; color: var(--green); border: 1px solid var(--s1); background: rgba(24,24,37,.85); padding: 2px 10px; border-radius: 4px; }
 
 .pane { position: fixed; z-index: 2; background: rgba(24, 24, 37, 0.93); border: 1px solid var(--s1); border-radius: 8px; padding: 14px 16px 12px; box-shadow: 0 0 0 1px rgba(17,17,27,.6); }
@@ -124,6 +124,7 @@ body.nogl #world { image-rendering: auto; }
 #hero .facts { color: var(--sub); margin: 0 0 10px; }
 #hero .facts b { color: var(--yellow); }
 #hero .how { color: var(--sub); max-width: 46ch; margin: 0 0 18px; }
+#hero .go { display: flex; flex-wrap: wrap; gap: 12px; }
 #hero .go button { padding: 4px 14px; }
 #hero #hero-start { background: var(--mauve); color: var(--crust); border-color: var(--mauve); font-weight: 700; }
 @media (max-width: 760px) { #hero { left: 16px; top: 80px; transform: none; } }

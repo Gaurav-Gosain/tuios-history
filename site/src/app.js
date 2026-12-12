@@ -98,7 +98,7 @@ async function main() {
   function foldedInto(id) { if (S.mode === 'internals') return board.folded(eng.i32(10, 64), id); const f = eng.i32(10, panes.length); const out = []; for (let i = 0; i < panes.length; i++) if (f[i] === id) out.push(panes[i]); return out; }
   S.reduced = reduced;
   // the internals mode stays behind ?internals until its dataset is final
-  S.inside = params.has('internals') || params.get('mode') === 'internals';
+  S.inside = params.has('internals') || params.get('mode') === 'internals' || location.hash === '#internals';
   if (S.inside) document.getElementById('m-inside').hidden = false;
   // the 3D Tilly mesh, loaded after the first frame; the sprite stays for
   // reduced motion and until the mesh arrives
@@ -142,6 +142,7 @@ async function main() {
   const settle = () => { S.time = S.timeGoal; if (S.mode === 'story') storyGoal(); Object.assign(S.cam, S.goal); S.reveal = S.mode === 'explore' || S.timeGoal < 0 ? W + 2 : S.time + 1; S.tillyX = Math.max(0, S.time) + 0.3; S.dirty = true; };
   window.__hist = { S, core, panes, board, setMode, goChapter, setTime, ui, eng, settle, get grid() { return { cols, rows, cw, ch, dpr }; } };
   if (params.has('mode')) setMode(params.get('mode'));
+  else if (S.inside) setMode('internals'); // the link opens the board itself
   if (params.has('ch')) goChapter(+params.get('ch'));
   if (params.has('w')) setTime(+params.get('w'), true);
   if (S.mode === 'story') { storyGoal(); Object.assign(S.cam, S.goal); S.tillyX = Math.max(0, S.time); }
