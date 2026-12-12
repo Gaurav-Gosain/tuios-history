@@ -226,7 +226,8 @@ export function createUI(ctx) {
   const tip = document.getElementById('tip');
   function showTip(list, x, y) {
     if (!list.length) { tip.hidden = true; return; }
-    tip.innerHTML = '<b>also here</b>' + list.slice(0, 12).map(p => '<div>' + esc(p.label + (p.title ? ' ' + p.title : '')) + '</div>').join('') + (list.length > 12 ? '<div>and ' + (list.length - 12) + ' more</div>' : '');
+    const head = list[0].head ? list.shift() : null;
+    tip.innerHTML = (head ? '<div>' + esc(head.label) + '</div>' + (list.length ? '<b>also here</b>' : '') : '<b>also here</b>') + list.slice(0, 12).map(p => '<div>' + esc(p.label + (p.title ? ' ' + p.title : '')) + '</div>').join('') + (list.length > 12 ? '<div>and ' + (list.length - 12) + ' more</div>' : '');
     tip.hidden = false;
     tip.style.left = Math.min(x + 14, innerWidth - tip.offsetWidth - 8) + 'px';
     tip.style.top = Math.min(y + 14, innerHeight - tip.offsetHeight - 8) + 'px';
@@ -236,19 +237,20 @@ export function createUI(ctx) {
   cv.addEventListener('pointermove', (ev) => {
     if (drag) {
       const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-      if (S.mode === 'explore') {
+      if (S.mode !== 'story') {
         if (drag.btn === 2 || drag.shift || ev.pointerType === 'touch' && false) { S.goal.x -= dx * S.cam.dist * 0.0016 * Math.cos(S.cam.yaw); S.goal.z -= dx * S.cam.dist * 0.0016 * Math.sin(S.cam.yaw); }
         else { S.goal.yaw += dx * 0.005; S.goal.pitch = Math.max(0.02, Math.min(1.45, S.goal.pitch + dy * 0.004)); }
       } else if (ev.pointerType === 'touch') { ctx.setTime(S.timeGoal - dx * 0.03 - dy * 0.03); }
       S.dirty = true;
     } else {
       const id = ctx.pickAt(ev.clientX, ev.clientY);
-      const hov = id >= 100000 || S.mode === 'explore' ? id : 0;
+      const hov = id >= 100000 || S.mode !== 'story' ? id : 0;
       if (hov !== S.hover) { S.hover = hov; S.dirty = true; cv.style.cursor = hov ? 'pointer' : ''; }
-      showTip(id >= 100000 && id < 300000 ? ctx.foldedInto(id) : [], ev.clientX, ev.clientY);
+      if (S.mode === 'internals') showTip(id >= 500000 ? [{ label: ctx.board.hoverText(id), head: true }, ...(id < 600000 ? ctx.foldedInto(id) : [])] : [], ev.clientX, ev.clientY);
+      else showTip(id >= 100000 && id < 300000 ? ctx.foldedInto(id) : [], ev.clientX, ev.clientY);
     }
   });
-  cv.addEventListener('pointerup', (ev) => { if (drag && drag.moved < 6) { const id = ctx.pickAt(ev.clientX, ev.clientY); if (S.mode === 'explore' || id >= 100000) select(id); else if (S.mode === 'story' && id > 0) ctx.setTime(Math.floor((id - 1) / 8) + 0.5); } drag = null; });
+  cv.addEventListener('pointerup', (ev) => { if (drag && drag.moved < 6) { const id = ctx.pickAt(ev.clientX, ev.clientY); if (S.mode === 'internals') { if (id >= 500000) ctx.board.select(id); } else if (S.mode === 'explore' || id >= 100000) select(id); else if (S.mode === 'story' && id > 0) ctx.setTime(Math.floor((id - 1) / 8) + 0.5); } drag = null; });
   cv.addEventListener('contextmenu', (ev) => ev.preventDefault());
   addEventListener('wheel', (ev) => {
     if (ev.target.closest('.pane')) return;
@@ -263,7 +265,8 @@ export function createUI(ctx) {
     const k = ev.key;
     if (k === '?') { $('keys').hidden = !$('keys').hidden; return; }
     if (k === 'Escape') { $('keys').hidden = true; hideDetail(); return; }
-    if (k === '/') { ev.preventDefault(); if (S.mode !== 'explore') ctx.setMode('explore'); $('q').focus(); return; }
+    if (k === '/') { ev.preventDefault(); if (S.mode === 'internals') { $('iq').focus(); return; } if (S.mode !== 'explore') ctx.setMode('explore'); $('q').focus(); return; }
+    if (k === 'i' && S.inside && S.mode !== 'internals') { ctx.setMode('internals'); return; }
     if (k === 'e' && S.mode !== 'explore') { ctx.setMode('explore'); return; }
     if ((k === 's' && S.mode === 'explore' && ev.shiftKey) || (k === 's' && S.mode !== 'explore')) { ctx.setMode('story'); return; }
     if (S.mode === 'story') {
@@ -291,6 +294,7 @@ export function createUI(ctx) {
   $('keys-close').onclick = () => { $('keys').hidden = true; };
   $('m-story').onclick = () => ctx.setMode('story');
   $('m-explore').onclick = () => ctx.setMode('explore');
+  $('m-inside').onclick = () => ctx.setMode('internals');
   $('hint').textContent = matchMedia('(pointer: coarse)').matches ? 'swipe to travel in time' : 'scroll to travel in time · ? for keys';
 
   // hero: the first screen, before the first commit
@@ -308,8 +312,8 @@ export function createUI(ctx) {
 
   return {
     mode(m) {
-      $('m-story').setAttribute('aria-pressed', m === 'story'); $('m-explore').setAttribute('aria-pressed', m === 'explore');
-      $('story').hidden = m !== 'story'; $('explore').hidden = m !== 'explore'; hideDetail(); heroOn = null; heroUpdate();
+      $('m-story').setAttribute('aria-pressed', m === 'story'); $('m-explore').setAttribute('aria-pressed', m === 'explore'); $('m-inside').setAttribute('aria-pressed', m === 'internals');
+      $('story').hidden = m !== 'story'; $('explore').hidden = m !== 'explore'; $('inside').hidden = m !== 'internals'; hideDetail(); heroOn = null; heroUpdate();
     },
     select,
     update(force) {

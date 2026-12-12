@@ -58,7 +58,7 @@ var folded [maxRel]int32
 
 func setFolded(id, into int32) {
 	i := int(id % 100000)
-	if id >= 100000 && id < 300000 && i < maxRel {
+	if (id >= 100000 && id < 300000 || id >= 500000 && id < 600000) && i < maxRel {
 		folded[i] = into
 	}
 }

@@ -21,7 +21,9 @@ function emit(rel, buf) {
   hashed.set(rel, out);
   return out;
 }
-for (const rel of ['engine.wasm', 'd/core.json', 'd/more.json', 'd/commits.json', 'fonts/jbm.woff2', 'img/tilly.svg', 'img/wordmark.svg']) emit(rel, fs.readFileSync(path.join(site, rel)));
+for (const rel of ['engine.wasm', 'd/core.json', 'd/more.json', 'd/commits.json', 'img/tilly3d/tilly.bin', 'fonts/jbm.woff2', 'img/tilly.svg', 'img/wordmark.svg']) emit(rel, fs.readFileSync(path.join(site, rel)));
+// the internals map ships only once the real dataset exists
+if (fs.existsSync(path.join(site, '..', 'data', 'internals.json'))) emit('d/internals.json', fs.readFileSync(path.join(site, 'd/internals.json')));
 
 // bundle the script, then point its asset URLs at the hashed files
 execFileSync('bun', ['build', path.join(site, 'src/app.js'), '--minify', '--target=browser', '--outfile', path.join(dist, 'app.tmp.js')], { stdio: 'inherit' });
@@ -55,7 +57,7 @@ let total = 0;
 for (const f of fs.readdirSync(dist, { recursive: true })) {
   const p = path.join(dist, f); if (fs.statSync(p).isDirectory() || f === '_headers') continue;
   const gz = execFileSync('gzip', ['-9c', p]).length;
-  if (!f.includes('commits') && !f.includes('more')) total += gz;
+  if (!/commits|more|internals|tilly\.[0-9a-f]+\.bin/.test(f)) total += gz;
   console.log(String(fs.statSync(p).size).padStart(8), String(gz).padStart(8), f);
 }
 console.log('first load, gzip:', total);

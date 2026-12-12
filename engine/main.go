@@ -110,6 +110,14 @@ func buf(kind int32) int32 {
 		return ptr(&pick[0])
 	case 10:
 		return ptr(&folded[0])
+	case 11:
+		return ptr(&sysB[0])
+	case 12:
+		return ptr(&segB[0])
+	case 13:
+		return ptr(&featB[0])
+	case 14:
+		return ptr(&meshB[0])
 	}
 	return 0
 }
@@ -154,8 +162,23 @@ func frame(t float32) int32 {
 	reveal := cam[cReveal]
 	hover := int32(cam[cHover])
 
+	if cam[cBoard] > 0.5 {
+		sel := int32(cam[cSelected])
+		buildings(hover, sel)
+		packet(t)
+		litStrips()
+		shadeCells(t)
+		boardFloor()
+		traces(t)
+		packetMark(t)
+		startLabels()
+		boardPanes(hover, sel)
+		flushPanes()
+		return int32(cols * rows)
+	}
 	drawCity(reveal, hover)
 	islands(reveal, hover)
+	tilly3D(t)
 	shadeCells(t)
 	groundGrid()
 	bridges(reveal)

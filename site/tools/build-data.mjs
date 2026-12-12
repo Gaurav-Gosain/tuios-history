@@ -50,5 +50,21 @@ const more = {
   posts: (posts?.items || []).map(p => ({ t: p.title, u: p.url, d: (p.date || '').slice(0, 10), w: p.week, s: p.summary || undefined })),
 };
 fs.writeFileSync(path.join(out, 'more.json'), JSON.stringify(more));
+
+// the internals map, loaded only when the internals mode opens
+const inside = path.join(root, 'data', 'internals.json');
+if (fs.existsSync(inside)) {
+  const m = JSON.parse(fs.readFileSync(inside, 'utf8'));
+  const pick = (o, ks) => { const r = {}; for (const k of ks) if (o[k] != null && !(Array.isArray(o[k]) && !o[k].length)) r[k] = o[k]; return r; };
+  const code = (c) => pick(c, ['path', 'line', 'sym']);
+  const slim = {
+    source: m.source,
+    systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code) })),
+    edges: m.edges.map(e => pick(e, ['from', 'to', 'kind', 'label'])),
+    features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'usage', 'plain', 'tech', 'keys', 'flags', 'since', 'docs', 'related']), code: (f.code || []).slice(0, 3).map(code) })),
+    flows: (m.flows || []).map(fl => ({ ...pick(fl, ['id', 'title', 'plain', 'tech']), steps: fl.steps.map(st => ({ ...pick(st, ['system', 'feature', 'plain', 'tech']), ...(st.code ? { code: code(st.code) } : {}) })) })),
+  };
+  fs.writeFileSync(path.join(out, 'internals.json'), JSON.stringify(slim));
+}
 for (const f of ['people.json', 'features.json', 'growth.json']) fs.rmSync(path.join(out, f), { force: true });
 console.log('weeks', W, 'releases', core.releases.length, 'chapters', core.chapters.length, 'max day', Math.max(...days));

@@ -24,6 +24,7 @@
   <nav class="modes" aria-label="Mode">
     <button id="m-story" aria-pressed="true" title="Story mode (s)">story</button>
     <button id="m-explore" aria-pressed="false" title="Explore mode (e)">explore</button>
+    <button id="m-inside" aria-pressed="false" title="How tuios works inside (i)" hidden>internals</button>
   </nav>
   <a class="try" href="https://tuios.dev/learn">try it in your browser &rarr;</a>
 </header>
@@ -91,6 +92,13 @@
   </table>
 </div>
 
+<section id="inside" class="pane" hidden aria-labelledby="inside-title">
+  <div class="title"><h2 id="inside-title">internals</h2><span class="hint">every tuios feature, mapped</span></div>
+  <div class="in">
+    <div class="irow"><input id="iq" type="search" placeholder="/ search every feature" aria-label="Search every feature" autocomplete="off"><button id="depth" aria-pressed="false" title="Plain or expert text">plain</button></div>
+    <div id="inside-body"><p class="muted">Loading the map.</p></div>
+  </div>
+</section>
 <div id="tip" role="tooltip" hidden></div>
 <main id="transcript" class="sr-only" tabindex="-1"><h1>tuios history</h1><!--TRANSCRIPT--></main>
 <noscript><style>.sr-only{position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;overflow:visible!important;padding:2rem;max-width:70ch}#world,#top,#hero,#story,#explore,#detail,#keys,#bar,.skip{display:none!important}html,body{overflow:auto!important;height:auto!important}</style></noscript>

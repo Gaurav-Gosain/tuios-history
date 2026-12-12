@@ -153,6 +153,17 @@ func shadeCells(t float32) {
 			if sid[ib] != 0 && (sid[ia] == 0 || depth[ib] < depth[ia]) {
 				pick[ci] = sid[ib]
 			}
+			if sid[ia] == faceID || sid[ib] == faceID {
+				// the face stays solid colour: eyes, blush and mouth
+				put(c, r, gUpper, faceSample(ia), faceSample(ib), 0)
+				pick[ci] = tillyID
+				continue
+			}
+			if sid[ia] == tillyID && sid[ib] == tillyID && sedge[ia] != 1 && sedge[ib] != 1 {
+				tillyCell(c, r, mix(scol[ia], scol[ib], 0.5))
+				pick[ci] = tillyID
+				continue
+			}
 			if sid[ia] != 0 && sid[ia] == sid[ib] && sedge[ia] == 0 && sedge[ib] == 0 && sface[ia] == sface[ib] {
 				col := scol[ia]
 				switch sface[ia] {
@@ -174,7 +185,8 @@ func sampleColour(i, x, y int, sky0, sky1, outline uint32) uint32 {
 	switch {
 	case sid[i] == 0:
 		return background(y, sky0, sky1)
-	case sedge[i] == 1:
+	case sedge[i] == 1 && sid[i] < 600000:
+		// feature windows are too small to outline
 		return outline
 	case sedge[i] == 2:
 		return shade(scol[i], 0.55)

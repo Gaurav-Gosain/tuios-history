@@ -69,6 +69,12 @@ func tilly(t float32) {
 	if z <= 0 {
 		return
 	}
+	if tDrawn {
+		// the 3D model is drawn already: keep labels off it, add the bubble
+		claim(tBox[0], tBox[1], tBox[2], tBox[3], -1, true)
+		tillyBubble(z, (tBox[0]+tBox[2])/2, tBox[1]*2)
+		return
+	}
 	mood := clampi(int(cam[cTillyMood]), 0, 3)
 	walk := cam[cTillyWalk] > 0.5
 	frame := 0
@@ -127,10 +133,14 @@ func tilly(t float32) {
 		}
 	}
 	claim(x0, y0/2, x0+wd, (y0+h)/2, -1, true)
-	// speech bubble above her head
+	tillyBubble(z, x0+wd/2, y0)
+}
+
+// tillyBubble queues the speech bubble above her head; bc is the centre
+// column and y0 the top sample row.
+func tillyBubble(z float32, bc, y0 int) {
 	off, ln := int(cam[cBubbleOff]), int(cam[cBubbleLen])
 	if ln > 0 {
-		bc := x0 + wd/2
 		queue = append(queue, queued{label: strs[off : off+ln], c: bc + ln/2 - 2, r: y0/2 - 3, z: z, id: 400001, force: true,
 			ac: bc, ar: y0 / 2, az: z, border: pal[pYellow]})
 	}

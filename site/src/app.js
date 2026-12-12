@@ -3,6 +3,7 @@ import { buildAtlas, createGL } from './gl.js';
 import { createC2D } from './c2d.js';
 import { createUI } from './ui.js';
 import { encode } from './glyphs.js';
+import { createBoard } from './board.js';
 
 const PAL = ['11111b', '181825', '1e1e2e', '313244', '45475a', '6c7086', 'cdd6f4', 'a6adc8', 'cba6f7', '89b4fa', '74c7ec', '94e2d5', 'a6e3a1', 'f9e2af', 'fab387', 'f5c2e7', 'f38ba8', 'b4befe', '89dceb'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -34,8 +35,9 @@ async function main() {
   const meta = eng.f32(2, W * 8);
   const chapterOf = (w) => { let k = 0; core.chapters.forEach((c, i) => { if (w >= c.w0) k = i; }); return k; };
   for (let i = 0; i < W; i++) meta.set([chapterOf(i), wk.stars[i], wk.newPeople[i].length, wk.prs[i]], i * 8);
-  const strs = eng.u8(5, 32768); let so = 0;
-  const str = (s) => { const b = encode(s); strs.set(b, so); const o = so; so += b.length; return [o, b.length]; };
+  let so = 0;
+  // get the view each time: memory can grow and detach an old one
+  const str = (s) => { const b = encode(s); eng.u8(5, 32768).set(b, so); const o = so; so += b.length; return [o, b.length]; };
 
   // panes: app releases, one island per library, star milestones
   const panes = [];
@@ -82,6 +84,7 @@ async function main() {
   function setTime(w, snap) { S.timeGoal = Math.max(-1, Math.min(W - 0.001, w)); if (snap || reduced) S.time = S.timeGoal; S.dirty = true; }
   function goChapter(i) { const c = core.chapters[Math.max(0, Math.min(core.chapters.length - 1, i))]; setTime(c.w0 + 0.5); }
   function setMode(m) {
+    if (m === 'internals') board.open();
     S.mode = m; document.body.className = m + (gl2 ? '' : ' nogl'); S.selected = 0; S.dirty = true;
     if (m === 'explore') Object.assign(S.goal, reduced ? { x: W / 2 * WG, y: 4, z: 0, dist: 60, yaw: 0, pitch: 0.02 } : { x: (W - 14) * WG, y: 2, z: -2, dist: 50, yaw: -0.8, pitch: 0.36 });
     ui.mode(m);
@@ -92,8 +95,21 @@ async function main() {
     return eng.i32(9, cols * rows)[r * cols + c];
   }
   // the labels the engine folded into pane id this frame ("+N more")
-  function foldedInto(id) { const f = eng.i32(10, panes.length); const out = []; for (let i = 0; i < panes.length; i++) if (f[i] === id) out.push(panes[i]); return out; }
-  const ui = createUI({ S, core, panes, libs, reduced, W, WG, pickAt, setMode, goChapter, setTime, chapterAt, foldedInto });
+  function foldedInto(id) { if (S.mode === 'internals') return board.folded(eng.i32(10, 64), id); const f = eng.i32(10, panes.length); const out = []; for (let i = 0; i < panes.length; i++) if (f[i] === id) out.push(panes[i]); return out; }
+  S.reduced = reduced;
+  // the internals mode stays behind ?internals until its dataset is final
+  S.inside = params.has('internals') || params.get('mode') === 'internals';
+  if (S.inside) document.getElementById('m-inside').hidden = false;
+  // the 3D Tilly mesh, loaded after the first frame; the sprite stays for
+  // reduced motion and until the mesh arrives
+  let tilly3d = false;
+  if (!reduced && !params.has('flat')) fetch('img/tilly3d/tilly.bin').then(r => r.ok ? r.arrayBuffer() : null).then(ab => {
+    if (!ab || ab.byteLength > 96 * 1024) return;
+    eng.u8(14, ab.byteLength).set(new Uint8Array(ab));
+    tilly3d = e.setTillyMesh(ab.byteLength) > 0; S.dirty = true;
+  }).catch(() => {});
+  const board = createBoard({ eng, e, str, S, $: (id) => document.getElementById(id) });
+  const ui = createUI({ S, core, panes, libs, reduced, W, WG, pickAt, setMode, goChapter, setTime, chapterAt, foldedInto, board });
 
   // story camera: a little ahead of the current week, looking back
   function storyGoal() {
@@ -115,7 +131,7 @@ async function main() {
   function measurePanels(now) {
     if (now - occAt < 200) return; occAt = now;
     occ = [];
-    for (const id of ['story', 'explore', 'detail', 'hero', 'top']) {
+    for (const id of ['story', 'explore', 'detail', 'hero', 'top', 'inside']) {
       const el = document.getElementById(id); if (!el || el.hidden) continue;
       const r = el.getBoundingClientRect(); if (!r.width) continue;
       occ.push([Math.floor(r.left * dpr / cw) - 1, Math.floor(r.top * dpr / ch) - 1, Math.ceil(r.right * dpr / cw), Math.ceil(r.bottom * dpr / ch)]);
@@ -124,7 +140,7 @@ async function main() {
 
   // settle snaps every animation to its goal (used for still frames)
   const settle = () => { S.time = S.timeGoal; if (S.mode === 'story') storyGoal(); Object.assign(S.cam, S.goal); S.reveal = S.mode === 'explore' || S.timeGoal < 0 ? W + 2 : S.time + 1; S.tillyX = Math.max(0, S.time) + 0.3; S.dirty = true; };
-  window.__hist = { S, core, panes, setMode, goChapter, setTime, ui, eng, settle, get grid() { return { cols, rows, cw, ch, dpr }; } };
+  window.__hist = { S, core, panes, board, setMode, goChapter, setTime, ui, eng, settle, get grid() { return { cols, rows, cw, ch, dpr }; } };
   if (params.has('mode')) setMode(params.get('mode'));
   if (params.has('ch')) goChapter(+params.get('ch'));
   if (params.has('w')) setTime(+params.get('w'), true);
@@ -151,6 +167,8 @@ async function main() {
     if (walking) { S.tillyFace = dx > 0 ? 1 : -1; S.tillyX += Math.sign(dx) * Math.min(Math.abs(dx), dt * Math.max(2, Math.abs(dx) * 3)); }
     if (reduced) S.tillyX = tg;
     measurePanels(now);
+    const inside = S.mode === 'internals';
+    if (inside) board.tick(dt, eng.f32(0, 64));
     if (gl2 || moving || S.dirty || now - acc > 120) {
       acc = now;
       const cb = eng.f32(0, 64), c = S.cam;
@@ -161,14 +179,19 @@ async function main() {
       cb[C.rain] = reduced ? 0 : small() ? 0.4 : story ? 1 : 0.5; cb[C.rainFrom] = story && !hero ? S.time - 5 : W - 6;
       cb[C.quality] = small() ? 0 : 1; cb[C.hover] = S.hover; cb[C.reveal] = S.reveal; cb[C.sel] = S.selected;
       cb[C.lights] = reduced ? 0 : 1; cb[C.density] = !story && S.cam.dist < 30 ? 2 : 1; cb[C.moments] = 1;
-      const sxg = !story ? 0 : small() ? 0 : hero ? 0.36 : Math.min(0.45, 520 / innerWidth);
-      const syg = !small() ? 0 : hero ? -0.42 : story ? 0.62 : 0.4;
+      if (!inside) cb[45] = 0; else { cb[C.rain] = 0; cb[C.focus] = -2; }
+      const sxg = small() ? 0 : inside ? Math.min(0.4, 470 / innerWidth) : !story ? 0 : hero ? 0.36 : Math.min(0.45, 520 / innerWidth);
+      const syg = !small() ? 0 : hero ? -0.42 : story ? 0.62 : inside ? 0.5 : 0.4;
       S.shiftX = (S.shiftX ?? sxg) + (sxg - (S.shiftX ?? sxg)) * k; S.shiftY = (S.shiftY ?? syg) + (syg - (S.shiftY ?? syg)) * k;
       cb[C.shiftX] = S.shiftX; cb[C.shiftY] = S.shiftY;
       const chi = chapterAt(S.time);
       const showTilly = story && !hero && !S.ortho;
       cb[C.tillyX] = showTilly ? S.tillyX : -1;
       cb[C.tillyMood] = (TILLY[core.chapters[chi].id] || ['', 0])[1]; cb[C.tillyWalk] = walking && !reduced ? 1 : 0; cb[C.tillyFace] = S.tillyFace;
+      // she turns toward the way she walks, and back to the camera at rest
+      const faceCam = -S.cam.yaw, yg = walking ? S.tillyFace * Math.PI / 2 * 0.65 + faceCam * 0.35 : faceCam;
+      S.tillyYaw = (S.tillyYaw ?? yg) + (yg - (S.tillyYaw ?? yg)) * Math.min(1, dt * 6);
+      cb[51] = tilly3d && !S.ortho ? 1 : 0; cb[52] = S.tillyYaw;
       const bub = showTilly && !walking ? bubbles[chi] : [0, 0]; cb[C.bubOff] = bub[0]; cb[C.bubLen] = bub[1];
       cb[C.occN] = Math.min(4, occ.length); occ.slice(0, 4).forEach((o, i) => cb.set(o, C.occ + i * 4));
       const a = performance.now();
