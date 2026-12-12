@@ -1,0 +1,148 @@
+id: render
+rev: 9accc5c2f
+what: >
+  The renderer draws what you see: every pane, its border and title, the
+  sidebar, the dock, menus and pop-ups, stacked in the right order. It
+  turns them into one grid of cells the size of your terminal and sends
+  your terminal only the cells that changed. When a program in one pane
+  prints a line, only that line of that pane is redrawn. When nothing
+  moves, it stops drawing altogether.
+why: >
+  A terminal can only show one screen, so tuios must paint many panes and
+  its own interface into that one screen, many times a second, without
+  using much CPU. The main design choice is to compose into a cell buffer
+  and diff it against the frame already shown, like a tiny display
+  server, and to draw no frame unless something changed. Images (kitty
+  graphics, sixel) cannot be cells, so they go around the cell path and
+  are clipped to what is visible.
+how: |
+  ### When a frame happens
+  There is no idle timer. Bubble Tea's frame ticker runs at
+  `appearance.max_fps` (60 by default, or the display's rate with
+  "auto"). When no frame has been drawn for 500 ms,
+  [idleFrameTicker](code:internal/app/frame_rate.go#OS.idleFrameTicker)
+  stops the ticker. New pane output or input calls
+  [noteFrame](code:internal/app/frame_rate.go#OS.noteFrame), which restarts
+  it with a 1 ms tick for the first 4 ms, so the first frame after a pause
+  is not late. Each tick,
+  [MarkTerminalsWithNewContent](code:internal/app/os_render.go#OS.MarkTerminalsWithNewContent)
+  collects the windows whose emulator changed. A pane flooding output is
+  held to the frame period
+  ([paneFrameWait](code:internal/app/frame_rate.go#OS.paneFrameWait)), but
+  a key press in the last 50 ms is answered at once.
+
+  ### Composing
+  [OS.View](code:internal/app/render.go#OS.View) calls
+  [composeFrameParts](code:internal/app/render.go#OS.composeFrameParts).
+  Each visible pane is a layer: its border box and its body.
+  [renderTerminal](code:internal/app/render_terminal.go#OS.renderTerminal)
+  reads the window's emulator cells and draws the body, with selection,
+  search marks, link hover and dimming of unfocused panes; the result is
+  cached on the window and reused while the content, size and border
+  colour stay the same. Chrome (sidebar, dock, overlays, menus) adds more
+  layers. [composeLayers](code:internal/app/compose.go#OS.composeLayers)
+  sorts the layers by z, skips what is fully covered, and blits each
+  [cellLayer](code:internal/app/compose.go#cellLayer) into one
+  [frameCanvas](code:internal/app/compose.go#frameCanvas), a cell buffer
+  of the terminal's size. When nothing above a pane changed, the canvas
+  from the last frame is kept and only the dirty rows are blitted again.
+  A lone full-screen pane takes a fast path that skips the layer stack.
+
+  ### Writing
+  The client owns its terminal through
+  [termio.Screen](code:internal/termio/screen.go#Screen) instead of Bubble
+  Tea's renderer. [FrameRows](code:internal/termio/screen.go#Screen.FrameRows)
+  takes the canvas and the rows that may have changed;
+  [diff](code:internal/termio/screen.go#Screen.diff) compares them with the
+  frame already shown and lets ultraviolet's terminal renderer write only
+  the changed cells, with its scroll optimiser off for a single changed row
+  or a sideways workspace slide.
+  [Commit](code:internal/termio/screen.go#Screen.Commit) adds the mode
+  changes (mouse, focus, keyboard flags, cursor shape) and queues one
+  buffer. A writer goroutine sends it, wrapped in synchronized output
+  (mode 2026) so the terminal shows the frame whole. Every write to the terminal, from frames and
+  from the image passthroughs, goes through one
+  [PostRenderWriter](code:internal/app/post_render_writer.go#PostRenderWriter),
+  whose lock keeps one escape sequence from landing inside another.
+
+  ### Images
+  Kitty graphics and sixel output from a pane is not drawn into cells. The
+  client forwards it to your terminal after the frame, placed at the pane's
+  position, and clips or hides it when a pop-up, the sidebar or another
+  pane covers it ([kitty_occlusion](code:internal/app/kitty_occlusion.go#largestClearRect)
+  finds the largest clear rectangle). Images are kept, moved and deleted as
+  panes move, and are replayed after a resize or reattach.
+
+  ### Styles and effects
+  [StyleCache](code:internal/app/stylecache.go#StyleCache) reuses lipgloss
+  styles for repeated cell attributes. Animations (pane open and close,
+  workspace slides, the screensaver, celebrations) are frames driven by the
+  same ticker, and `appearance.motion` or `animations_enabled` turn them
+  down or off.
+
+  ### Concurrency
+  Composing runs on Bubble Tea's update goroutine. Each window's emulator is
+  written by that window's output goroutine, so the renderer reads it under
+  the window's lock and uses a cached cursor when a burst holds the lock.
+  A panic while drawing is recovered and shows a crash view instead of
+  breaking your terminal.
+ties:
+  - {to: vt, dir: in, over: "Terminal.CellAt, cursor and mode reads of each window's emulator", mode: sync, critical: true, why: "Pane bodies are drawn from the client's copy of each screen.", code: {path: internal/app/render_terminal.go, sym: OS.renderTerminal}}
+  - {to: client, dir: in, over: "OS.View on Bubble Tea's update loop; TickerMsg frames", mode: sync, critical: true, why: "The client model decides when a frame is due and what is on screen.", code: {path: internal/app/render.go, sym: OS.View}}
+  - {to: layout, dir: in, over: "window rectangles, z-order, workspace, minimised and zoom state", mode: sync, critical: true, why: "Layout says where each pane is; the renderer paints it there.", code: {path: internal/app/compose.go, sym: OS.composeLayers}}
+  - {to: appearance, dir: in, over: "theme colours, border style, accents, dimming and effects", mode: sync, critical: false, why: "Every colour the renderer paints comes from the theme.", code: {path: internal/app/stylecache.go, sym: StyleCache}}
+  - {to: sidebar, dir: in, over: "sidebar and dock layers", mode: sync, critical: false, why: "The rail and dock are drawn as layers over the panes.", code: {path: internal/app/compose.go, sym: OS.composeLayers}}
+  - {to: input, dir: out, over: "hit regions recorded during the frame (frame_hits) for mouse clicks", mode: sync, critical: false, why: "A click is matched to what was drawn under it.", code: {path: internal/app/render.go, sym: OS.composeFrameParts}}
+  - {to: daemon, dir: out, over: "MsgPTYFrameDrawn and MsgPTYGraphicsTaken acknowledgements", mode: async, critical: false, why: "The daemon paces a graphics stream to what the client has drawn.", code: {path: internal/session/daemon.go, sym: Daemon.handleMessage}}
+surfaces:
+  commands: [cmd-screenshot]
+  keys: [key-screenshot, key-screenshot-screen, key-screenshot-window, key-debug-prefix-animations, key-debug-prefix-cache]
+  config: [cfg-appearance--max-fps, cfg-appearance--motion, cfg-appearance--animations-enabled, cfg-appearance--animation-speed, cfg-appearance--dim-unfocused, cfg-appearance--dim-foreground]
+  sidebar: []
+  features: [verb-screenshot, pane-pip, pane-native]
+numbers:
+  - {what: "machine code of the renderer's files", value: "1.20 MB", how: "go tool nm -size and go tool addr2line on a build at 9accc5c2f, mapped by internals.json paths"}
+  - {what: "cost of an idle tick", value: "3.2 us, nothing rendered, 1 allocation", how: "go test -bench IdleTick -benchmem ./internal/app (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
+  - {what: "frame for one key echoed in a lone full-screen pane", value: "0.61 ms and 245 allocations on the cell path (3.4 ms on the string path)", how: "go test -bench LonePaneKeystroke ./internal/app, 207 by 55 cells"}
+  - {what: "bytes written to the terminal for one echoed key", value: "4 to 58 bytes", how: "go test -bench 'KeystrokeFrame' ./internal/app, bytes/frame metric"}
+  - {what: "compose with one of nine windows changed", value: "0.42 ms (1.6 ms with all nine changed)", how: "go test -bench CompositorGetCanvas ./internal/app"}
+  - {what: "full-screen flood frame, 207 by 55", value: "about 140 KB written per frame", how: "go test -bench ClientFrame ./internal/app, bytes/frame metric"}
+  - {what: "frame writer", value: "745 MB/s, 2 allocations per frame", how: "go test -bench PostRenderWriterFrame ./internal/app"}
+failure: >
+  A panic while composing is recovered: the client shows a crash view with
+  the log path, and your terminal is not left in a broken mode. If the
+  terminal is slow to read, frames queue in the writer and later frames
+  replace the screen state, so the picture catches up. If a pane's emulator
+  is busy with a burst, the renderer draws with the cursor it saw last
+  instead of waiting. When you suspend tuios or run a program on the full
+  terminal, the screen is released and fully redrawn when tuios comes back.
+history:
+  - {date: 2025-09-06, release: v0.0.5, what: "Panes drawn as lipgloss layers by Bubble Tea's renderer."}
+  - {date: 2026-01-18, release: v0.6.0, what: "Kitty graphics from a pane reach the host terminal."}
+  - {date: 2026-09-09, release: v0.8.0, what: "A pane's cells are copied into the frame instead of parsed from its text every frame."}
+  - {date: 2026-10-04, release: v0.9.0, what: "The frame ticker sleeps after 500 ms without a frame."}
+  - {date: 2026-11-12, release: v0.13.0, what: "Served clients write their frames as diffed cells."}
+glossary:
+  - {term: frame, def: "One full picture of the screen, made after a change."}
+  - {term: layer, def: "One rectangle of cells with a z-order, such as a pane body or a menu."}
+  - {term: compositor, def: "The code that stacks layers into one picture."}
+  - {term: diff, def: "Comparing the new frame with the one shown, to send only the changes."}
+  - {term: synchronized output, def: "Mode 2026: the terminal shows a frame only when it is complete."}
+  - {term: occlusion, def: "Working out which part of an image is hidden by something on top."}
+  - {term: max_fps, def: "The most frames a second tuios draws; 60 by default."}
+sequences:
+  - id: render-output-frame
+    title: Pane output becomes a frame
+    participants:
+      - {id: w, label: window writer, system: vt}
+      - {id: u, label: Update and View, system: client}
+      - {id: c, label: compositor, system: render}
+      - {id: s, label: termio.Screen, system: render}
+      - {id: t, label: your terminal, system: render}
+    steps:
+      - {from: w, to: u, msg: new content, note: "noteFrame wakes the ticker.", code: {path: internal/app/frame_rate.go, sym: OS.noteFrame}}
+      - {from: u, to: u, msg: mark dirty windows, code: {path: internal/app/os_render.go, sym: OS.MarkTerminalsWithNewContent}}
+      - {from: u, to: c, msg: composeFrameParts, code: {path: internal/app/render.go, sym: OS.composeFrameParts}}
+      - {from: c, to: s, msg: FrameRows, note: "Only rows that may have changed.", code: {path: internal/termio/screen.go, sym: Screen.FrameRows}}
+      - {from: s, to: s, msg: diff with shown frame, code: {path: internal/termio/screen.go, sym: Screen.diff}}
+      - {from: s, to: t, msg: one write, note: "Inside mode 2026 when supported.", code: {path: internal/termio/screen.go, sym: Screen.Commit}}

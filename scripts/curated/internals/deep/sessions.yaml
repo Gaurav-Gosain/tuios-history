@@ -1,0 +1,167 @@
+id: sessions
+rev: 9accc5c2f
+what: >
+  A session is one named set of workspaces and panes, like a project you
+  come back to. You can have a "web" session and a "notes" session, switch
+  between them, detach, and attach again later from another terminal or
+  another machine. tuios saves each session to disk, so after a reboot it
+  can bring back the layout, the working folders, recent pane history and
+  the agents and programs that said how to resume.
+why: >
+  People work on several things at once and want each to stay as they left
+  it. The problem has two halves: many clients may show one session at the
+  same time, and the session must outlive the daemon itself. The design
+  choice is that the daemon holds one versioned SessionState per session,
+  clients push changes against the version they saw and the daemon merges
+  them, and a debounced saver writes the state as JSON beside a compressed
+  history file per pane.
+how: |
+  ### Main types
+  The [Manager](code:internal/session/manager.go#Manager) holds every
+  [Session](code:internal/session/session.go#Session) by name and by id,
+  with aliases for renamed sessions. A Session owns its PTYs and one
+  [SessionState](code:internal/session/session.go#SessionState): the
+  workspaces, every window with its geometry, split tree and title, the
+  focused window, the sidebar width and visibility, an accent, a note,
+  options, task cards and a Version counter. Fields the daemon alone may
+  change (tasks, the note, the marked pane, sidebar visibility) are kept
+  through any client push
+  ([retainDaemonExclusive](code:internal/session/state_merge.go#retainDaemonExclusive)).
+
+  ### Creating and attaching
+  `tuios new` or an attach with a new name calls
+  [GetOrCreateSession](code:internal/session/manager.go#Manager.GetOrCreateSession),
+  which makes the session with the client's size and starts its first
+  pane. The attach reply carries the whole state; the client builds its
+  windows from it and subscribes to each visible pane.
+
+  ### Merging pushes
+  A client that moves a split or changes focus sends its whole state with
+  BaseVersion, the version it last saw.
+  [updateStateFrom](code:internal/session/session.go#Session.updateStateFrom)
+  accepts it when nothing changed in between. If the daemon or another
+  client changed the state since, it reconciles: windows that are gone stay
+  gone, a zoom or stack the daemon changed is kept, the pushing client's
+  own focus move is kept, and the push is marked as not fully accepted so
+  the client takes the merged result. A push that names none of the
+  session's windows is refused. The result goes to every attached client
+  ([publishState](code:internal/session/session.go#Session.publishState)).
+
+  ### Saving
+  Each session has a saver goroutine
+  ([startPeriodicSaveWith](code:internal/session/resurrection.go#startPeriodicSaveWith)).
+  A change marks the state dirty and it is written within 2 s; a change
+  made while one is pending marks it stale, and stale state is written at
+  most every 30 s (`daemon.save_seconds`).
+  [SaveSessionForResurrection](code:internal/session/resurrection.go#SaveSessionForResurrection)
+  writes indented JSON with a format version, through an atomic rename,
+  mode 0600, under the state folder (`sessions/NAME.json`). A corrupt or
+  newer file is archived, not deleted, and never blocks start-up.
+
+  ### Pane history
+  With `daemon.persist_scrollback` on, each pane's recent history (1000
+  lines, at most 2 MiB compressed by default) is written as a gzip file
+  under `sessions/scrollback/SESSION/`
+  ([scrollback_persist](code:internal/session/scrollback_persist.go#restoreHistory)),
+  and loaded into the new pane's emulator on restore.
+
+  ### Restoring
+  On start, [restoreAllSessions](code:internal/session/daemon_resurrect.go#Daemon.restoreAllSessions)
+  reads every saved session, rebuilds the workspaces and windows, starts a
+  new shell in each pane's last folder, and marks the session Restored until
+  someone attaches. Programs that speak the Program Resume Protocol (OSC
+  7577, the tuios.dev/progresume module) told the daemon how to start them
+  again; supported agents are offered a resume of their conversation.
+
+  ### Other parts
+  Scratch workspaces are numbered from a base of their own, so a popup
+  terminal never takes a real workspace. Each session has a stash, a file
+  store that belongs to the session. [sessiontree](code:internal/sessiontree/sessiontree.go#Build)
+  turns sessions, windows and agents into the tree the sidebar and `tuios
+  ls` show, grouped by space or repository.
+
+  ### Concurrency
+  Each session has a state lock (`stateMu`) and an attach lock; state
+  changes publish after the lock is released, and the Version counter
+  orders pushes from different clients.
+ties:
+  - {to: daemon, dir: both, over: "Manager calls from handlers and verbs; publishState to attached clients", mode: sync, critical: false, why: "The daemon is where sessions live.", code: {path: internal/session/session.go, sym: Session.publishState}}
+  - {to: client, dir: both, over: "MsgUpdateState pushes with BaseVersion in; MsgStateSync out; SyncStateToDaemon on the client", mode: async, critical: false, why: "Every client shows the same session and may change it.", code: {path: internal/app/session.go, sym: OS.SyncStateToDaemon}}
+  - {to: pty, dir: out, over: "createPTY and restorePTYWithGrants for each window", mode: sync, critical: false, why: "A session starts and owns its panes.", code: {path: internal/session/session.go, sym: Session.createPTY}}
+  - {to: layout, dir: both, over: "split trees, workspaces, geometry and zoom inside SessionState", mode: async, critical: false, why: "The layout is saved and shared as part of the session.", code: {path: internal/session/session.go, sym: SessionState}}
+  - {to: vt, dir: out, over: "pane history captured and restored with snapshot.ApplyHistory", mode: sync, critical: false, why: "A restored pane shows its old output.", code: {path: internal/session/scrollback_persist.go, sym: restoreHistory}}
+  - {to: sidebar, dir: out, over: "sessiontree.Build over every session's state", mode: sync, critical: false, why: "The rail and tuios ls show sessions, windows and agents as one tree.", code: {path: internal/sessiontree/sessiontree.go, sym: Build}}
+  - {to: agents, dir: both, over: "agent claims in the state; resume offers on restore", mode: async, critical: false, why: "Agents are part of what a session is doing.", code: {path: internal/session/daemon_resurrect.go, sym: Daemon.restoreSessionOffers}}
+  - {to: config, dir: in, over: "daemon.save_seconds, persist_scrollback_*, resume_programs, resume_agents", mode: sync, critical: false, why: "How much is saved and resumed is a setting.", code: {path: internal/session/manager.go, sym: Manager}}
+surfaces:
+  commands: [cmd-new, cmd-attach, cmd-ls, cmd-kill-session, cmd-rename-session, cmd-switch-session, cmd-resurrect, cmd-session-info, cmd-set-session-accent, cmd-set-session-space, cmd-set-session-order]
+  keys: [key-next-session, key-prev-session, key-rename-session, key-kill-session, key-switch-session-1]
+  config: [cfg-daemon--save-seconds, cfg-daemon--persist-scrollback, cfg-daemon--persist-scrollback-lines, cfg-daemon--persist-scrollback-kb, cfg-daemon--resume-programs, cfg-daemon--resume-agents, cfg-scratch--height, cfg-scratch--width]
+  sidebar: []
+  features: [verb-new-session, verb-list-sessions, verb-switch-session, verb-rename-session, verb-kill-session]
+numbers:
+  - {what: "machine code of the session files", value: "565 KB", how: "go tool nm -size and go tool addr2line on a build at 9accc5c2f, mapped by internals.json paths"}
+  - {what: "saved state of a one-pane session", value: "1.1 KB of JSON", how: "file size of sessions/NAME.json written by a scratch daemon"}
+  - {what: "saved history of an idle shell pane", value: "1.1 KB gzip", how: "file size under sessions/scrollback/ of the same scratch daemon"}
+  - {what: "state push cost in the daemon", value: "45 us and 111 allocations to decode one push", how: "go test -bench GobStatePush -benchmem ./internal/session (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
+  - {what: "state push on the wire", value: "6.3 KB for 1 window, 6.9 KB for 8, 8.7 KB for 32", how: "go test -bench WireKeystroke ./internal/session, state-push cases"}
+  - {what: "time to save after a change", value: "2 s; later changes within 30 s", how: "resurrectionDirtyInterval and resurrectionInterval in internal/session/resurrection.go"}
+failure: >
+  If a client pushes a state built on an old version, the daemon merges it
+  and sends the result back; a push cannot bring back a window that was
+  closed. If a client's push names no window of the session, it is refused
+  and logged.
+
+  If the daemon dies, the last saved state is at most 2 to 30 s old. On the
+  next start the layout, folders and history come back; the shells are new
+  processes, and the session says it was restored. A saved file that cannot
+  be read is moved to an archive folder and the other sessions still load.
+
+  If two clients disagree about size, the daemon's window_size policy
+  decides, and the smaller client shows the part around the focused
+  cursor.
+history:
+  - {date: 2025-12-18, release: v0.5.0, what: "Persistent sessions in the daemon: detach and attach."}
+  - {date: 2026-04-04, release: v0.8.0, what: "Session resurrection after a crash."}
+  - {date: 2026-08-09, release: v0.8.0, what: "One tree model for sessions, windows and agents (sessiontree)."}
+  - {date: 2026-08-30, release: v0.8.0, what: "A stash: a file store that belongs to the session."}
+  - {date: 2026-09-30, release: v0.8.3, what: "Each pane's history survives a daemon restart.", pr: 274}
+  - {date: 2026-10-28, release: v0.12.0, what: "One session order everywhere.", pr: 1191}
+  - {date: 2026-11-26, what: "Programs resume through OSC 7577, the Program Resume Protocol."}
+glossary:
+  - {term: session, def: "A named set of workspaces and panes that lives in the daemon."}
+  - {term: attach, def: "Connect a client to a session to see and use it."}
+  - {term: detach, def: "Disconnect the client; the session keeps running."}
+  - {term: resurrection, def: "Rebuilding sessions from the files saved on disk."}
+  - {term: SessionState, def: "Everything about a session's layout and labels, with a version number."}
+  - {term: BaseVersion, def: "The state version a client's push was built on."}
+  - {term: scratch workspace, def: "A workspace for a popup terminal, kept apart from your numbered workspaces."}
+  - {term: OSC 7577, def: "The Program Resume Protocol: a program tells tuios how to start it again."}
+sequences:
+  - id: session-push-merge
+    title: Two clients change one session
+    participants:
+      - {id: a, label: client A, system: client}
+      - {id: b, label: client B, system: client}
+      - {id: s, label: Session, system: sessions}
+      - {id: f, label: saver, system: sessions}
+    steps:
+      - {from: a, to: s, msg: "push, base v7", code: {path: internal/session/session.go, sym: Session.updateStateFrom}}
+      - {from: s, to: b, msg: state v8, code: {path: internal/session/session.go, sym: Session.publishState}}
+      - {from: b, to: s, msg: "push, base v7", note: "Built before B saw v8."}
+      - {from: s, to: s, msg: reconcile, note: "Keeps A's change and B's own focus."}
+      - {from: s, to: a, msg: state v9}
+      - {from: s, to: f, msg: mark dirty, note: "Written within 2 s."}
+      - {from: f, to: f, msg: write NAME.json, code: {path: internal/session/resurrection.go, sym: SaveSessionForResurrection}}
+  - id: session-restore
+    title: Sessions come back after a restart
+    participants:
+      - {id: d, label: daemon start, system: daemon}
+      - {id: r, label: restore, system: sessions}
+      - {id: p, label: new panes, system: pty}
+    steps:
+      - {from: d, to: r, msg: restoreAllSessions, code: {path: internal/session/daemon_resurrect.go, sym: Daemon.restoreAllSessions}}
+      - {from: r, to: r, msg: read sessions/*.json}
+      - {from: r, to: p, msg: shell in last folder}
+      - {from: r, to: p, msg: load history, code: {path: internal/session/scrollback_persist.go, sym: restoreHistory}}
+      - {from: r, to: d, msg: resume offers, note: "OSC 7577 programs and agents."}

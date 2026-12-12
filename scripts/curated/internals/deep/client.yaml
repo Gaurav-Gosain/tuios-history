@@ -1,0 +1,212 @@
+id: client
+rev: 9accc5c2f
+what: >
+  The client is the tuios you see. When you run tuios, it opens a
+  connection to the daemon, attaches to a session and draws its windows in
+  your terminal. Your keys and mouse go from the client to the daemon, and
+  pane output comes back. You can close the client, or lose it in a crash,
+  and the panes keep running in the daemon. When the daemon restarts or is
+  upgraded, the client waits for it and attaches again by itself.
+why: >
+  The programs in your panes must outlive the terminal that shows them, so
+  the process that draws cannot be the process that owns the PTYs. The
+  client is therefore a thin view with its own copy of each visible pane's
+  screen: it keeps a VT emulator per pane, fed from the daemon's output
+  stream, so it can draw, scroll and copy locally without a round trip per
+  frame. The daemon stays the source of truth for the session state, and
+  the client pushes changes against the version it saw.
+how: |
+  ### Entry points
+  `cmd/tuios` builds a client with
+  [localclient.New](code:internal/localclient/localclient.go#New) on a
+  [Terminal](code:internal/localclient/localclient.go#Terminal): the real
+  terminal (Stdio) or a pipe that tests hand it. The SSH and web servers
+  build the same model through
+  [served](code:internal/served/served.go#Attach), so the three entry
+  points cannot drift apart. The model is the Bubble Tea
+  [OS](code:internal/app/os.go#OS) struct, and
+  [OS.Update](code:internal/app/update.go#OS.Update) handles every message.
+  Programs that only talk to a daemon, such as guios and the phone app,
+  link [internal/daemonclient](code:internal/daemonclient/client.go#VerbClient)
+  and not the daemon package.
+
+  ### Handshake and attach
+  [TUIClient](code:internal/session/tuiclient.go#TUIClient) dials the daemon
+  socket and sends a Hello in
+  [handshake](code:internal/session/tuiclient.go#TUIClient.handshake): the
+  client version, the protocol version, the terminal size, the TERM and
+  COLORTERM values, the cell and pixel size, kitty and sixel support, and a
+  list of feature flags the daemon may use with this client (listing push,
+  pane marks, goodbye, layout tree operations and others). Then
+  [AttachSession](code:internal/session/tuiclient.go#TUIClient.AttachSession)
+  returns the whole SessionState, and the app builds its windows from it.
+
+  ### Panes
+  For each pane, [wireDaemonPTY](code:internal/app/session.go#OS.wireDaemonPTY)
+  routes the window's writes to
+  [WritePTY](code:internal/session/tuiclient.go#TUIClient.WritePTY) and its
+  resizes to ResizePTY, and subscribes only when the window is on the
+  current workspace. A pane that comes into view is primed by
+  [primePaneFromDaemon](code:internal/app/session.go#OS.primePaneFromDaemon):
+  the client asks for a packed snapshot of the screen, applies it to its
+  own emulator, and subscribes from the snapshot's sequence number, so no
+  output is lost or applied twice. Input larger than one frame is sent as
+  a paste that later input waits behind.
+
+  ### The read loop
+  One goroutine,
+  [readLoop](code:internal/session/tuiclient.go#TUIClient.readLoop), reads
+  frames. It waits for a frame without a deadline and gives the body 30
+  seconds.
+  [handleMessage](code:internal/session/tuiclient.go#TUIClient.handleMessage)
+  sends pane output to the handler of that pane, applies resize and
+  graphics marks, runs remote commands (the CLI verbs that change the
+  view), and passes state syncs to the app through
+  [OnStateSync](code:internal/session/tuiclient.go#TUIClient.OnStateSync).
+  The app merges a sync in
+  [ApplyStateSync](code:internal/app/session.go#OS.ApplyStateSync). Pane
+  output does not draw a frame directly: it marks the window dirty, and the
+  render system draws at its own rate.
+
+  ### Losing the daemon
+  On EOF or a read error,
+  [handleDisconnect](code:internal/session/tuiclient.go#TUIClient.handleDisconnect)
+  closes the connection once and calls the app's handler. A daemon that
+  stops on purpose first sends a
+  [Goodbye](code:internal/session/daemon_goodbye.go#Goodbye) with a reason.
+  For a stop, the client exits. For a restart, an upgrade or an
+  unexplained drop,
+  [beginDaemonReconnect](code:internal/app/daemon_reconnect.go#OS.beginDaemonReconnect)
+  keeps the screen, shows that it waits, and dials again. A plain drop
+  waits up to 6 seconds
+  ([daemonDropBudget](code:internal/app/daemon_reconnect.go#daemonDropBudget)).
+  A restart waits up to daemon.reconnect_seconds, 15 by default. When a new
+  daemon answers,
+  [resumeOnNewDaemon](code:internal/app/daemon_reconnect.go#OS.resumeOnNewDaemon)
+  swaps the client, starts its read loop and rebuilds the windows from the
+  new state. After a live upgrade,
+  [followUpgrade](code:internal/app/upgrade_follow.go#OS.followUpgrade) lets
+  the local client run the new binary too.
+
+  ### Crashes
+  Bubble Tea restores the terminal after a panic in Update or View. A panic
+  on a goroutine that tuios started is not recovered by Bubble Tea, so
+  [crashexit](code:internal/crashexit/crashexit.go#Recover) puts the
+  terminal back (mouse tracking, focus reports, bracketed paste, the
+  alternate screen) before the process ends.
+ties:
+  - to: daemon
+    dir: both
+    over: Hello, AttachSession, WritePTY, MsgPTYOutput, MsgStateSync
+    mode: async
+    why: Every pane byte, key and state change crosses this one socket.
+    critical: true
+    code: {path: internal/session/tuiclient.go, sym: TUIClient.handleMessage}
+  - to: vt
+    dir: out
+    over: Terminal.Write
+    mode: sync
+    why: The client keeps its own emulator per visible pane and feeds it the output stream.
+    critical: true
+    code: {path: internal/app/session.go, sym: OS.primePaneFromDaemon}
+  - to: render
+    dir: out
+    over: window dirty marks
+    mode: async
+    why: Output marks windows dirty, and the render system draws them at its own rate.
+    critical: true
+    code: {path: internal/app/update.go, sym: OS.Update}
+  - to: input
+    dir: in
+    over: DaemonWriteFunc
+    mode: sync
+    why: Keys that reach a pane go out through the window's write function to WritePTY.
+    critical: true
+    code: {path: internal/app/session.go, sym: OS.wireDaemonPTY}
+  - to: sessions
+    dir: both
+    over: MsgStateSync, ApplyStateSync
+    mode: async
+    why: The client builds its windows from the session state and pushes its changes back.
+    critical: false
+    code: {path: internal/app/session.go, sym: OS.ApplyStateSync}
+  - to: hosts
+    dir: out
+    over: DialVerbClientThroughHost
+    mode: sync
+    why: A client attached to another machine reaches its daemon through the host link.
+    critical: false
+    code: {path: internal/session/verb_client.go, sym: DialVerbClientThroughHost}
+surfaces:
+  commands: [cmd-tuios, cmd-attach, cmd-detach-client]
+  keys: [key-prefix-detach]
+  config: [cfg-daemon--reconnect-seconds]
+  sidebar: []
+  features: [verb-detach-client]
+numbers:
+  - what: Machine code of the client packages in the tuios binary
+    value: 392 KB
+    how: go tool nm -size on the linux/amd64 binary at this rev, symbols mapped to files with addr2line, files mapped to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Attach reply for a session with 8 windows
+    value: 17.5 us to encode and decode, 7.2 KB on the wire
+    how: BenchmarkWireAttach in internal/session, go test -bench, Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: State push after one keystroke that changes the session
+    value: 6.3 to 8.7 KB on the wire
+    how: BenchmarkWireKeystroke in internal/session, go test -bench, Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Decode of one gob state push
+    value: 45 us and 111 allocations
+    how: BenchmarkGobStatePush in internal/session, go test -bench -benchmem, Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Decode of a packed screen snapshot, screen only
+    value: 50 us, 24 KB on the wire
+    how: Snapshot benchmarks in tuios.dev/vt/snapshot, go test -bench, Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+failure: >
+  If the daemon socket closes, the client keeps the last screen and shows
+  that it waits for the daemon. A drop without a goodbye waits 6 seconds,
+  and a restart or upgrade waits daemon.reconnect_seconds. If no daemon
+  answers in time, the client exits and the panes are still in the daemon
+  if it is alive. A pane whose snapshot request fails subscribes from the
+  start of the replay ring instead. A panic on a client goroutine restores
+  the terminal before the process ends, so the shell after it does not
+  receive mouse reports as text.
+history:
+  - {date: 2025-12-16, what: "tuios became an importable library (pkg/tuios), and tuios-web used it."}
+  - {date: 2026-09-22, release: v0.8.0, what: "One model builder for the SSH and web servers."}
+  - {date: 2026-10-18, release: v0.11.0, what: "The client attaches again by itself after the daemon on this machine restarts. A planned stop sends a goodbye first."}
+  - {date: 2026-10-27, release: v0.12.0, what: "The terminal is restored when a tuios goroutine panics."}
+  - {date: 2026-11-10, release: v0.13.0, what: "A local client runs the new build after a live upgrade of the daemon."}
+  - {date: 2026-11-15, release: v0.13.3, what: "One importable client entry for the command and the tests."}
+  - {date: 2026-12-05, what: "The client side of the protocol moved to its own package, so guios and the phone app link no daemon code."}
+glossary:
+  - {term: Hello, def: "The first frame a client sends, with its version, size, terminal and the features it can use."}
+  - {term: State sync, def: "A frame from the daemon with the session state after a change."}
+  - {term: Goodbye, def: "A frame the daemon sends before it stops, with the reason: stop, restart or upgrade."}
+  - {term: Priming, def: "Filling a pane's local emulator from a daemon snapshot before it subscribes to live output."}
+sequences:
+  - id: attach
+    title: Attach and show a pane
+    participants:
+      - {id: app, label: OS model, system: client}
+      - {id: tc, label: TUIClient, system: client}
+      - {id: d, label: Daemon, system: daemon}
+      - {id: vt, label: Pane emulator, system: vt}
+    steps:
+      - {from: tc, to: d, msg: Hello, note: "Version, size, TERM, graphics support and feature flags.", code: {path: internal/session/tuiclient.go, sym: TUIClient.handshake}}
+      - {from: tc, to: d, msg: AttachSession, note: "By name, created if it does not exist.", code: {path: internal/session/tuiclient.go, sym: TUIClient.AttachSession}}
+      - {from: d, to: app, msg: SessionState, note: "The app builds windows from the state."}
+      - {from: tc, to: d, msg: GetTerminalState, note: "Packed snapshot of the visible pane.", code: {path: internal/app/session.go, sym: OS.primePaneFromDaemon}}
+      - {from: app, to: vt, msg: apply snapshot}
+      - {from: tc, to: d, msg: SubscribePTY from seq, note: "Live output starts after the snapshot's sequence number.", code: {path: internal/session/tuiclient.go, sym: TUIClient.SubscribePTY}}
+      - {from: d, to: tc, msg: MsgPTYOutput, note: "The read loop hands bytes to the pane's handler.", code: {path: internal/session/tuiclient.go, sym: TUIClient.handleMessage}}
+      - {from: tc, to: vt, msg: Write}
+  - id: reconnect
+    title: Daemon restart
+    participants:
+      - {id: d, label: Old daemon, system: daemon}
+      - {id: app, label: OS model, system: client}
+      - {id: n, label: New daemon, system: daemon}
+    steps:
+      - {from: d, to: app, msg: Goodbye restart, code: {path: internal/session/daemon_goodbye.go, sym: Goodbye}}
+      - {from: d, to: app, msg: EOF, note: "handleDisconnect runs once.", code: {path: internal/session/tuiclient.go, sym: TUIClient.handleDisconnect}}
+      - {from: app, to: app, msg: wait and dial, note: "Up to daemon.reconnect_seconds for a restart, 6 s for a plain drop.", code: {path: internal/app/daemon_reconnect.go, sym: OS.beginDaemonReconnect}}
+      - {from: app, to: n, msg: Hello and attach}
+      - {from: n, to: app, msg: SessionState, note: "The app swaps the client and rebuilds its windows.", code: {path: internal/app/daemon_reconnect.go, sym: OS.resumeOnNewDaemon}}
