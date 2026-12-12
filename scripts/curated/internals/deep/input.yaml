@@ -1,0 +1,191 @@
+id: input
+rev: 9accc5c2f
+what: >
+  The input system decides where each key and mouse event goes. In
+  terminal mode keys go to the focused pane. After the leader key (Ctrl+B
+  by default) the next key runs a tuios command, such as a split or a
+  workspace switch. Window mode, copy mode, menus, pickers and the sidebar
+  each take keys while they are open. The input system also encodes each
+  key in the form the program in the pane asked for, so editors and shells
+  see the keys they expect.
+why: >
+  A multiplexer shares one keyboard between itself and every program in
+  its panes. The program must get every key it can use, and tuios must
+  still reach its own commands. tuios uses modes and a leader key, like
+  tmux, plus a registry that knows every binding, so it can explain which
+  key does what and warn when a binding hides a key from a program. Keys
+  for a pane are encoded per pane, because one pane may run a program
+  that asked for the kitty keyboard protocol and the next may not.
+how: |
+  ### Dispatch
+  Every Bubble Tea input message goes to
+  [HandleInput](code:internal/input/handler.go#HandleInput). It maps the
+  pointer first, then switches on the message type: key press, key
+  release, paste, click, motion, release and wheel. A key press goes to
+  [HandleKeyPress](code:internal/input/handler.go#HandleKeyPress), which
+  records the key for the on-screen key display, handles hold keys, drops
+  bare modifier presses that no one asked for, and notes macOS Option
+  glyphs. Then routeKey checks the open overlays in a fixed order: dialogs
+  and prompts first, then hints, menus, pickers and review, and at the end
+  the mode. The first owner that is open takes the key.
+
+  ### Modes
+  [HandleTerminalModeKey](code:internal/input/keyboard_terminal.go#HandleTerminalModeKey)
+  handles a key in terminal mode. It gives scroll bindings and copy mode
+  their chance, passes every key to the pane in nest mode until the nest
+  exit key, and checks for the leader key. Any other key goes to
+  [typeIntoPane](code:internal/input/keyboard_terminal.go#typeIntoPane).
+  [HandleWindowManagementModeKey](code:internal/input/keyboard_wm.go#HandleWindowManagementModeKey)
+  handles window mode, where single keys move, split and resize windows.
+  After the leader key,
+  [HandlePrefixCommand](code:internal/input/prefix_routing.go#HandlePrefixCommand)
+  reads the next key, and some keys open a sub-table such as window,
+  workspace, layout or tape.
+
+  ### Bindings
+  [KeybindRegistry](code:internal/config/registry.go#KeybindRegistry)
+  is built from the config at start and after each reload. It holds one
+  map per table (window mode, terminal mode, prefix and the sub-tables),
+  plus menus and modes, and
+  [Action](code:internal/config/registry.go#KeybindRegistry.Action) looks
+  up a key in one table. Keys are normalized, so ctrl+B and ctrl+b are the
+  same key. Presets for tmux, screen and zellij users are TOML files embedded in
+  the binary ([presetFiles](code:internal/config/preset.go#presetFiles)). The registry also answers questions:
+  [Collisions](code:internal/config/keybind_report.go#KeybindRegistry.Collisions)
+  finds two actions on one key, and
+  [Fate](code:internal/config/keybind_report.go#KeybindRegistry.Fate)
+  says what happens to one key in one pane. `tuios keybinds doctor` and
+  `tuios keybinds explain` print these reports.
+
+  ### Keys for a pane
+  [paneKeyBytes](code:internal/input/pane_key.go#paneKeyBytes) reads the
+  pane emulator's kitty keyboard flags and modifyOtherKeys mode and asks
+  the VT system to encode the key. A program that asked for key release
+  events gets them. Otherwise the legacy encoding in
+  [keyenc](code:internal/keyenc/keyenc.go#Legacy) applies, with
+  application cursor keys when the program set that mode. The bytes go to
+  [SendInput](code:internal/terminal/window_io.go#Window.SendInput), which
+  calls the daemon write function for a daemon pane. With multifocus on,
+  the same key is encoded again for each peer pane, because each pane may
+  use a different encoding.
+
+  ### Mouse
+  Clicks pick a window, a split border, a sidebar row or a toolbar item.
+  Drags move and resize windows or select text. A pane that turned on
+  mouse reporting gets the events in its own coordinates. In terminal mode the wheel
+  scrolls the pane's history, unless the program in the pane takes mouse
+  events or uses the alternate screen.
+ties:
+  - to: client
+    dir: out
+    over: Window.SendInput
+    mode: sync
+    why: Keys for a pane leave through the window's daemon write function.
+    critical: true
+    code: {path: internal/terminal/window_io.go, sym: Window.SendInput}
+  - to: vt
+    dir: out
+    over: EncodePaneKey, KittyKeyboardFlags
+    mode: sync
+    why: The pane emulator knows which key protocol the program asked for.
+    critical: true
+    code: {path: internal/input/pane_key.go, sym: paneKeyBytes}
+  - to: config
+    dir: in
+    over: NewKeybindRegistry
+    mode: sync
+    why: Bindings, presets and the leader key come from the user config.
+    critical: false
+    code: {path: internal/config/registry.go, sym: NewKeybindRegistry}
+  - to: layout
+    dir: out
+    over: prefix and window mode actions
+    mode: sync
+    why: Split, resize and move commands change the layout tree.
+    critical: false
+    code: {path: internal/input/prefix_routing.go, sym: HandlePrefixCommand}
+  - to: copy
+    dir: out
+    over: HandleCopyModeKey
+    mode: sync
+    why: Copy mode takes every key while it is on.
+    critical: false
+    code: {path: internal/input/copymode_handlers.go, sym: HandleCopyModeKey}
+  - to: render
+    dir: out
+    over: mode and overlay state
+    mode: async
+    why: A mode change or an open overlay changes what the next frame draws.
+    critical: false
+    code: {path: internal/input/handler.go, sym: HandleInput}
+surfaces:
+  commands: [cmd-keybinds, cmd-keybinds-doctor, cmd-keybinds-explain, cmd-keybinds-preset]
+  keys: [key-enter-terminal-mode, key-send-prefix, key-nest, key-hold-window-mode, key-open-keybind-presets]
+  config: [cfg-keybindings--window-mode, cfg-appearance--prefix-repeat-time, cfg-mouse--drag-threshold]
+  sidebar: []
+  features: [mode-terminal, mode-window, mode-prefix, mode-copy, pane-nested]
+numbers:
+  - what: Features owned by the input system in the feature index
+    value: 253 (commands, keys, config keys, modes)
+    how: Count of features with system input in the internals data at this rev.
+  - what: A typed letter in terminal mode, from key message to pane bytes
+    value: 6.0 us, 21 allocations
+    how: BenchmarkKeyTerminalTyped in internal/input, go test -bench -benchmem. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: A Ctrl key in terminal mode
+    value: 7.3 us, 35 allocations
+    how: BenchmarkKeyTerminalCtrl in internal/input. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Leader key and a prefix command
+    value: 9.4 us, 27 allocations
+    how: BenchmarkKeyPrefixChord in internal/input. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: A window mode key (Tab)
+    value: 4.0 us, 16 allocations
+    how: BenchmarkKeyWindowModeTab in internal/input. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Machine code of the input packages in the tuios binary
+    value: 908 KB
+    how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+failure: >
+  When a binding takes a key that a program in a pane needs, the program
+  does not see the key. `tuios keybinds doctor` lists such keys, and
+  the send-prefix key sends the leader key itself to the pane. If a write
+  to the pane fails, tuios leaves terminal mode and shows window mode, so
+  the keyboard still works.
+history:
+  - {date: 2025-10-20, what: "Window prefix mode: the leader key followed by a command key."}
+  - {date: 2025-10-25, what: "Keybindings move to the TOML config."}
+  - {date: 2026-08-21, release: v0.8.0, what: "Key release events reach panes that ask for them."}
+  - {date: 2026-08-22, release: v0.8.0, what: "The keybind report says which binding is live and which is hidden."}
+  - {date: 2026-10-16, release: v0.10.1, what: "Keybind presets, starting with tmux."}
+  - {date: 2026-10-26, release: v0.12.0, what: "Nest mode sends every key to the pane until the nest exit key."}
+glossary:
+  - {term: Leader key, def: "The key that starts a tuios command. Ctrl+B by default."}
+  - {term: Prefix table, def: "The keys that work after the leader key."}
+  - {term: Terminal mode, def: "The mode where keys go to the focused pane."}
+  - {term: Window mode, def: "The mode where single keys move, split and resize windows."}
+  - {term: Nest mode, def: "A mode that sends every key to the pane, for a tuios inside tuios."}
+  - {term: Kitty keyboard protocol, def: "A key encoding that reports every key and modifier without ambiguity, and key releases on request."}
+sequences:
+  - id: keystroke
+    title: A typed key reaches the pane
+    participants:
+      - {id: tea, label: Bubble Tea, system: render}
+      - {id: in, label: Input router, system: input}
+      - {id: vt, label: Pane emulator, system: vt}
+      - {id: w, label: Window, system: client}
+      - {id: d, label: Daemon, system: daemon}
+    steps:
+      - {from: tea, to: in, msg: KeyPressMsg, code: {path: internal/input/handler.go, sym: HandleInput}}
+      - {from: in, to: in, msg: route by overlay and mode, code: {path: internal/input/keyboard_terminal.go, sym: HandleTerminalModeKey}}
+      - {from: in, to: vt, msg: KittyKeyboardFlags, note: "Pick the encoding the program asked for.", code: {path: internal/input/pane_key.go, sym: paneKeyBytes}}
+      - {from: in, to: w, msg: SendInput, code: {path: internal/terminal/window_io.go, sym: Window.SendInput}}
+      - {from: w, to: d, msg: WritePTY, note: "One frame on the daemon socket.", code: {path: internal/session/tuiclient.go, sym: TUIClient.WritePTY}}
+  - id: prefix
+    title: Leader key and a command
+    participants:
+      - {id: in, label: Input router, system: input}
+      - {id: reg, label: Keybind registry, system: input}
+      - {id: lay, label: Layout, system: layout}
+    steps:
+      - {from: in, to: in, msg: leader key, note: "Prefix mode is on until the next key."}
+      - {from: in, to: reg, msg: Action(prefix, key), code: {path: internal/config/registry.go, sym: KeybindRegistry.Action}}
+      - {from: reg, to: in, msg: action name}
+      - {from: in, to: lay, msg: run action, note: "For example a split or a workspace switch.", code: {path: internal/input/prefix_routing.go, sym: HandlePrefixCommand}}
