@@ -191,7 +191,7 @@ async function main() {
       // she turns toward the way she walks, and back to the camera at rest
       const faceCam = tilly3d ? 0 : -S.cam.yaw, yg = walking ? S.tillyFace * (tilly3d ? 0.12 : Math.PI / 2 * 0.4) + faceCam * 0.6 : faceCam;
       S.tillyYaw = (S.tillyYaw ?? yg) + (yg - (S.tillyYaw ?? yg)) * Math.min(1, dt * 6);
-      cb[51] = tilly3d && !S.ortho ? 1 : 0; cb[52] = S.tillyYaw; cb[53] = Math.max(8, Math.min(26, Math.round(rows * 0.42), Math.round(cols * 0.28))); cb[54] = ch / (2 * cw);
+      cb[51] = tilly3d && !S.ortho ? 1 : 0; cb[52] = S.tillyYaw; cb[53] = Math.max(8, Math.min(14, Math.round(rows * 0.24), Math.round(cols * 0.2))); cb[54] = ch / (2 * cw);
       const bub = showTilly && !walking ? bubbles[chi] : [0, 0]; cb[C.bubOff] = bub[0]; cb[C.bubLen] = bub[1];
       cb[C.occN] = Math.min(4, occ.length); occ.slice(0, 4).forEach((o, i) => cb.set(o, C.occ + i * 4));
       const a = performance.now();

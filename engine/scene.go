@@ -247,7 +247,7 @@ func groundGrid() {
 			z := dayZ(d) - dayGap/2
 			sx, sy, dz := project(v3(x, 0, z))
 			c, r, si, ok := cellOf(sx, sy)
-			if !ok || dz <= 0 || (sid[si] != 0 && depth[si] < dz) {
+			if !ok || dz <= 0 || (sid[si] != 0 && depth[si] < dz) || pick[r*cols+c] == tillyID {
 				continue
 			}
 			g := byte(gDot)

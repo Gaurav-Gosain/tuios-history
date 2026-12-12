@@ -12,7 +12,7 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   const pk = { on: false, path: [], u: 0, len: 0, wait: 0, playing: false };
 
   function footprint(n) {
-    const w = Math.min(4.2, Math.max(1.6, 1.4 + Math.sqrt(n) * 0.16));
+    const w = Math.min(5, Math.max(2.4, 1.8 + Math.sqrt(n) * 0.22));
     const per = 4 * Math.max(1, Math.floor(w / STEP));
     return { w, h: Math.max(1.4, Math.ceil(n / per) * STEP + 0.5) };
   }
@@ -27,13 +27,13 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     for (const [g, list] of Object.entries(groups)) {
       list.sort((a, b) => b.n - a.n);
       const cols = Math.ceil(Math.sqrt(list.length * 1.5)), rowsN = Math.ceil(list.length / cols);
-      const pitch = Math.max(...list.map(s => s.w)) * 2 + 3.2;
+      const pitch = Math.max(...list.map(s => s.w)) + 2.8;
       dist[g] = { list, cols, rowsN, pitch, w: cols * pitch, d: rowsN * pitch, col: (GROUPS[g] || [0, 0, 7])[2] };
     }
     const cw = Math.max(...Object.values(dist).map(d => d.w)), cd = Math.max(...Object.values(dist).map(d => d.d));
     for (const [g, D] of Object.entries(dist)) {
       const [sx, sz] = SPOT[g] || [1, 1];
-      const gx = sx * (cw + 4), gz = sz * (cd + 4);
+      const gx = sx * (cw + 2.5), gz = sz * (cd + 2.5);
       D.x = gx; D.z = gz;
       D.list.forEach((s, i) => {
         const r = Math.floor(i / D.cols), c = i % D.cols;

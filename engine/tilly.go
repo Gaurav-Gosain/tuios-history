@@ -72,6 +72,7 @@ func tilly(t float32) {
 	if tDrawn {
 		// the 3D model is drawn already: keep labels off it, add the bubble
 		claim(tBox[0], tBox[1], tBox[2], tBox[3], -1, true)
+		tillyPrompt()
 		tillyBubble(z, (tBox[0]+tBox[2])/2, tBox[1]*2)
 		return
 	}

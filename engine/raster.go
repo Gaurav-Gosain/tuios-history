@@ -77,17 +77,13 @@ func visible(sx, sy, z float32) (c, r int, ok bool) {
 		return 0, 0, false
 	}
 	c, r, si, ok := cellOf(sx, sy)
-	if !ok || depth[si] < z {
-		return 0, 0, false
+	if !ok || depth[si] < z || pick[r*cols+c] == tillyID {
+		return 0, 0, false // hidden, or on Tilly
 	}
 	return c, r, true
 }
 
 // tri rasterizes one triangle in sample space with a flat colour.
-// paintOver lets a triangle cover samples of its own id whatever the depth,
-// so flat layers such as Tilly's face paint in the order they are drawn.
-var paintOver bool
-
 func tri(ax, ay, az, bx, by, bz, cx, cy, cz float32, col uint32, id int32, face uint8) {
 	area := (bx-ax)*(cy-ay) - (by-ay)*(cx-ax)
 	if area >= 0 {
@@ -122,7 +118,7 @@ func tri(ax, ay, az, bx, by, bz, cx, cy, cz float32, col uint32, id int32, face 
 				d = 1 / k
 			}
 			i := row + x
-			if d < depth[i] || (paintOver && sid[i] == id) {
+			if d < depth[i] {
 				depth[i] = d
 				scol[i] = col
 				sid[i] = id

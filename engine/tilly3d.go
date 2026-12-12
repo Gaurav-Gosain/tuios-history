@@ -48,6 +48,20 @@ func tillyPartID(m, part uint8) int32 {
 	return int32(part)
 }
 
+var (
+	promptOn         bool
+	promptC, promptR int
+)
+
+// tillyPrompt writes the ">_" on her screen once the cells are shaded.
+func tillyPrompt() {
+	if !tDrawn || !promptOn {
+		return
+	}
+	put(promptC, promptR, '>', pal[pGreen], 0x313244, 0)
+	put(promptC+1, promptR, '_', pal[pGreen], 0x313244, 0)
+}
+
 func isTilly(id int32) bool { return id >= tillyID && id < tillyEnd }
 
 // Sticker colours: the shell runs from a light top to a deeper bottom.
@@ -108,7 +122,6 @@ func setTillyMesh(n int32) int32 {
 		o += 2
 	}
 	tvN, ttN = nv, nt
-	thicken()
 	// flatten the shell bottom so only the feet hang below it
 	for k := 0; k < nv; k++ {
 		if tPart[k] == 0 && tPos[k*3+1] < 0.36 {
@@ -118,100 +131,59 @@ func setTillyMesh(n int32) int32 {
 	return int32(nt)
 }
 
-// thicken makes the antennas read at cell size: the rods get fatter and the
-// tips grow a little around their centres.
-func thicken() {
-	var ctr [2]vec3
-	var cnt [2]float32
-	for k := 0; k < tvN; k++ {
-		if m := tMat[k]; m == 2 || m == 3 {
-			ctr[m-2] = ctr[m-2].add(v3(tPos[k*3], tPos[k*3+1], tPos[k*3+2]))
-			cnt[m-2]++
-		}
-	}
-	for i := range ctr {
-		if cnt[i] > 0 {
-			ctr[i] = ctr[i].mul(1 / cnt[i])
-		}
-	}
-	for k := 0; k < tvN; k++ {
-		p := v3(tPos[k*3], tPos[k*3+1], tPos[k*3+2])
-		side := 0
-		if p.x > 0 {
-			side = 1
-		}
-		switch tMat[k] {
-		case 2, 3:
-			c := ctr[tMat[k]-2]
-			p = c.add(p.sub(c).mul(1.35))
-		case 1:
-			// push the rod surface away from the line from its base to the tip
-			a, b := tPivot[1+side], ctr[side]
-			d := b.sub(a)
-			s := clamp(p.sub(a).dot(d)/d.dot(d), 0, 1)
-			o := a.add(d.mul(s))
-			p = o.add(p.sub(o).mul(2.6))
-		default:
-			continue
-		}
-		tPos[k*3], tPos[k*3+1], tPos[k*3+2] = p.x, p.y, p.z
-	}
-}
-
-// rotX and rotZ turn p about the pivot c.
-func rotX(p, c vec3, a float32) vec3 {
-	s, k := sin(a), cos(a)
-	d := p.sub(c)
-	return v3(d.x, d.y*k-d.z*s, d.y*s+d.z*k).add(c)
-}
-
-func rotZ(p, c vec3, a float32) vec3 {
-	s, k := sin(a), cos(a)
-	d := p.sub(c)
-	return v3(d.x*k-d.y*s, d.x*s+d.y*k, d.z).add(c)
-}
-
-// tillyPose places one model-space point for this frame: the part's own
-// motion, then the body bob, then yaw, scale and the spot on the floor.
+// pose places model-space points for this frame: each part's own motion,
+// then the body bob, then yaw and a slight look down. The angles are worked
+// out once per frame in setup, so the per-vertex work has no trig.
 type pose struct {
 	walk, phase, idle, yaw, scale, kx float32
 	at                                vec3
+	ps, pc                            [7]float32 // sin and cos of each part's swing
+	off                               [7]vec3    // each part's shift, the bob included
+	ys, yc                            float32
+}
+
+func (q *pose) setup() {
+	w, ph := q.walk, q.phase
+	bob := 0.035*sin(q.idle*2.2)*(1-w) + abs(sin(ph))*0.09*w
+	for part := 0; part < 7; part++ {
+		k := float32(1)
+		if part%2 == 0 {
+			k = -1
+		}
+		var a float32
+		var off vec3
+		switch part {
+		case 1, 2:
+			a = k * (0.12*sin(q.idle*3+float32(part)) + 0.18*w*sin(ph*2))
+		case 3, 4:
+			a = k*(-0.7*w*sin(ph)) + 0.1*sin(q.idle*2)
+		case 5, 6:
+			s := sin(ph) * k
+			off = v3(0, max(0, s)*0.16*w, s*0.24*w)
+		}
+		if part <= 4 {
+			off.y += bob
+		}
+		q.ps[part], q.pc[part], q.off[part] = sin(a), cos(a), off
+	}
+	q.ys, q.yc = sin(q.yaw), cos(q.yaw)
 }
 
 func (q *pose) part(p vec3, part uint8) vec3 {
-	w, ph := q.walk, q.phase
+	s, c := q.ps[part], q.pc[part]
 	switch part {
-	case 1, 2:
-		k := float32(1)
-		if part == 2 {
-			k = -1
-		}
-		p = rotZ(p, tPivot[part], k*(0.12*sin(q.idle*3+float32(part))+0.18*w*sin(ph*2)))
-	case 3, 4:
-		k := float32(1)
-		if part == 4 {
-			k = -1
-		}
-		p = rotX(p, tPivot[part], k*(-0.7*w*sin(ph))+0.1*sin(q.idle*2))
-	case 5, 6:
-		k := float32(1)
-		if part == 6 {
-			k = -1
-		}
-		s := sin(ph) * k
-		p = p.add(v3(0, max(0, s)*0.16*w, s*0.24*w))
+	case 1, 2: // antennas sway about z
+		d := p.sub(tPivot[part])
+		p = v3(d.x*c-d.y*s, d.x*s+d.y*c, d.z).add(tPivot[part])
+	case 3, 4: // hands swing about x
+		d := p.sub(tPivot[part])
+		p = v3(d.x, d.y*c-d.z*s, d.y*s+d.z*c).add(tPivot[part])
 	}
-	if part <= 4 {
-		bob := 0.035*sin(q.idle*2.2)*(1-w) + abs(sin(ph))*0.09*w
-		p.y += bob
-	}
-	return q.place(p)
+	return q.place(p.add(q.off[part]))
 }
 
 func (q *pose) place(p vec3) vec3 {
-	// yaw about the body axis, then a slight look down so the top rim shows
-	s, k := sin(q.yaw), cos(q.yaw)
-	x, z := p.x*k+p.z*s, -p.x*s+p.z*k
+	x, z := p.x*q.yc+p.z*q.ys, -p.x*q.ys+p.z*q.yc
 	const ps, pc = 0.17, 0.985
 	y, z2 := p.y*pc+z*ps, -p.y*ps+z*pc
 	return v3(x, y, z2)
@@ -239,7 +211,7 @@ func tilly3D(t float32) {
 	if cam[cTilly3D] < 0.5 || ttN == 0 || w < 0 {
 		return
 	}
-	ax, ay, az := project(v3(weekX(w), 0, nearZ+1.4))
+	ax, ay, az := project(v3(weekX(w), 0, nearZ+2.2))
 	if az <= 0 && !ortho {
 		return
 	}
@@ -249,12 +221,22 @@ func tilly3D(t float32) {
 	}
 	hc := clamp(cam[cTillyRows], 8, 40)
 	sc := hc * 2 / 2.5 // the model is 2.5 units tall
-	// keep her whole body on the screen
+	// stand beside the current week, not on it, and keep her whole body on
+	// the screen
 	hw := 1.3 * sc * clamp(cam[cTillyAsp], 0.5, 1.5)
+	ax -= hw + 3
+	for i := 0; i < min(int(cam[cOccN]), 4); i++ {
+		o := cam[cOcc+i*4:]
+		top := ay - 2.6*sc
+		if o[0] < ax && float32(o[2])+1 > ax-hw && float32(o[1])*2 < ay && float32(o[3])*2+2 > top {
+			ax = float32(o[2]) + 2 + hw // step out from behind a panel
+		}
+	}
 	ax = clamp(ax, hw+1, float32(sw)-hw-1)
 	ay = clamp(ay, 2.6*sc+2, float32(sh)-2)
 	q := pose{walk: walk, phase: t * 9, idle: t, yaw: cam[cTillyYaw], scale: sc,
 		kx: clamp(cam[cTillyAsp], 0.5, 1.5), at: v3(ax, ay, 0)}
+	q.setup()
 	tAnchor = [3]float32{ax, ay, sc}
 	c0, r0, c1, r1 := 1<<30, 1<<30, -1, -1
 	for k := 0; k < tvN; k++ {
@@ -272,6 +254,9 @@ func tilly3D(t float32) {
 		a, b, c := int(tIdx[k*3]), int(tIdx[k*3+1]), int(tIdx[k*3+2])
 		n := tWX[b].sub(tWX[a]).cross(tWX[c].sub(tWX[a])).norm()
 		m := tMat[a]
+		if m >= 1 && m <= 3 {
+			continue // the antennas are drawn flat, see antennas
+		}
 		var col uint32
 		switch m {
 		case 0, 5: // shell and back
@@ -302,80 +287,153 @@ func tilly3D(t float32) {
 		}
 		tri(tSX[a], tSY[a], tSZ[a], tSX[b], tSY[b], tSZ[b], tSX[c], tSY[c], tSZ[c], col, tillyID+tillyPartID(m, tPart[a]), faceEnd)
 	}
-	paintOver = true
+	antennas(&q)
 	tillyFace(&q, t)
-	paintOver = false
 	tBox = [4]int{c0 - 1, r0 - 1, c1 + 1, r1 + 1}
 	tDrawn = true
 	tillyFrameZ = az
 }
 
-// tillyFace draws the sticker face on the screen: two panes with the eyes,
-// a lower pane with the blush and the prompt. Sizes are in sticker pixels:
-// the screen spans x 108..292 and y 145..285 of the 400 px sticker.
+// tillyFace draws the sticker face on the screen. The screen corners are
+// projected, then the face is laid out on whole samples, so the eyes and the
+// prompt keep their shape at any size and do not shimmer as she bobs.
 func tillyFace(q *pose, t float32) {
-	mood := clampi(int(cam[cTillyMood]), 0, 3)
-	one := 1.05 / q.scale // one sample, in body units
-	rect := func(x0, y0, x1, y1, layer float32, col uint32) {
-		mx := func(px float32) float32 { return (px - 200) / 184 * 1.5 }
-		my := func(py float32) float32 { return 1.613 - (py-145)/140*1.149 }
-		quadXY(q, mx(x0), my(y1), mx(x1), my(y0), 0.75+layer*0.01, col)
+	x0, y0, _ := q.screen(q.part(v3(-0.75, 1.613, 0.75), 0))
+	x1, y1, _ := q.screen(q.part(v3(0.75, 0.464, 0.75), 0))
+	ax, ay := int(x0+0.5), int(y0+0.5)
+	W, H := int(x1+0.5)-ax, int(y1+0.5)-ay
+	if W < 8 || H < 7 {
+		return
 	}
-	frame := func(x0, y0, x1, y1 float32, line, fill uint32) {
-		rect(x0, y0, x1, y1, 0, line)
-		d := one / 1.5 * 184 / q.kx // one sample in sticker px, across
-		dy := one / 1.149 * 140
-		rect(x0+d, y0+dy, x1-d, y1-dy, 1, fill)
-	}
-	// the gloss line on the top rim
-	quadXY(q, -0.62, 1.69, 0.12, 1.69+one, 0.7, 0xf4ebff)
-	frame(116, 153, 198, 225, pal[pSky], 0x1e1e2e)
-	frame(204, 153, 284, 225, 0x585b70, 0x313244)
-	frame(116, 231, 284, 279, 0x45475a, 0x262637)
-	ey0, ey1 := float32(166), float32(212)
-	switch mood {
-	case 2: // sleepy: thin lines
-		ey0, ey1 = 186, 194
-	case 3: // surprised: taller eyes
-		ey0, ey1 = 160, 218
-	}
-	blink := false
-	if b := t - float32(int(t/4.3))*4.3; b < 0.13 && mood != 2 {
-		ey0, ey1, blink = 186, 194, true
-	}
-	sx := one / 1.5 * 184 / q.kx
-	sy := one / 1.149 * 140
-	for _, x0 := range [2]float32{144, 229} {
-		x1 := x0 + 26
-		if mood == 2 || blink {
-			rect(x0, ey0, x1, ey1, 2, pal[pSky])
-			continue
+	px := func(x, y int, col uint32) {
+		x, y = ax+x, ay+y
+		if x < 0 || y < 0 || x >= sw || y >= sh {
+			return
 		}
-		// round the corners: a tall core and a wider middle
-		rect(x0+sx, ey0, x1-sx, ey1, 2, pal[pSky])
-		rect(x0, ey0+sy, x1, ey1-sy, 2, pal[pSky])
+		i := y*sw + x
+		if !isTilly(sid[i]) {
+			return
+		}
+		sid[i], scol[i], depth[i] = faceID, col, 0.001
 	}
-	rect(128, 250, 152, 259, 2, pal[pPink])
-	rect(248, 250, 272, 259, 2, pal[pPink])
-	// the prompt: a ">" drawn sample by sample, and a "_"
-	for i, d := range [5]float32{0, 1, 2, 1, 0} {
-		x := 180 + d*sx
-		y := 255 + (float32(i)-2.5)*sy
-		rect(x, y, x+sx, y+sy, 2, pal[pGreen])
+	fill := func(xa, ya, xb, yb int, col uint32) {
+		for y := ya; y < yb; y++ {
+			for x := xa; x < xb; x++ {
+				px(x, y, col)
+			}
+		}
 	}
-	rect(180+3*sx, 255+1.5*sy, 180+6*sx, 255+2.5*sy, 2, pal[pGreen])
+	frame := func(xa, ya, xb, yb int, line, in uint32) {
+		fill(xa, ya, xb, yb, line)
+		fill(xa+1, ya+1, xb-1, yb-1, in)
+	}
+	fr := func(f float32, n int) int { return int(f*float32(n) + 0.5) }
+	// the gloss line on the top rim, one sample above the screen
+	for x := 1; x < fr(0.45, W); x++ {
+		px(x, -2, 0xf4ebff)
+	}
+	fill(0, 0, W, H, 0x181825)
+	ty0, ty1 := fr(0.05, H), fr(0.58, H)
+	mid := W / 2
+	frame(1, ty0, mid, ty1, pal[pSky], 0x1e1e2e)
+	frame(mid+1, ty0, W-1, ty1, 0x585b70, 0x313244)
+	by0, by1 := ty1+1, H-1
+	fill(1, by0, W-1, by1, 0x313244)
+
+	mood := clampi(int(cam[cTillyMood]), 0, 3)
+	ew := max(2, fr(0.13, W))
+	eh := max(2, ty1-ty0-4)
+	switch mood {
+	case 2: // sleepy: a thin line
+		eh = 1
+	case 3: // surprised: as tall as the pane allows
+		eh = ty1 - ty0 - 2
+	}
+	if b := t - float32(int(t/4.3))*4.3; b < 0.13 && mood != 2 {
+		eh = 1 // a blink
+	}
+	for _, pane := range [2][2]int{{1, mid}, {mid + 1, W - 1}} {
+		ex := (pane[0]+pane[1])/2 - ew/2
+		ey := (ty0+ty1)/2 - eh/2
+		for y := 0; y < eh; y++ {
+			for x := 0; x < ew; x++ {
+				corner := eh >= 4 && ew >= 3 && (y == 0 || y == eh-1) && (x == 0 || x == ew-1)
+				if !corner {
+					px(ex+x, ey+y, pal[pSky])
+				}
+			}
+		}
+	}
+	// the lower pane: blush on both sides and the prompt in the middle
+	inner := by1 - by0
+	cy := by0 + inner/2
+	bw := max(2, fr(0.12, W))
+	fill(3, cy, 3+bw, cy+1, pal[pPink])
+	fill(W-3-bw, cy, W-3, cy+1, pal[pPink])
+	// the prompt is real text: a ">_" in the cell row inside the lower pane,
+	// written after the cells are shaded (see tillyPrompt)
+	promptOn = false
+	for r := (ay + by0 + 1) / 2; r*2+1 < ay+by1; r++ {
+		if r*2 >= ay+by0 {
+			promptC, promptR, promptOn = ax+mid-1, r, true
+			break
+		}
+	}
 }
 
-// quadXY draws a flat rectangle facing +z in body space.
-func quadXY(q *pose, x0, y0, x1, y1, z float32, col uint32) {
-	var sx, sy, sz [4]float32
-	for i, p := range [4]vec3{{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}} {
-		sx[i], sy[i], sz[i] = q.screen(q.part(p, 0))
+// antennas draws the rods as lines and the tips as round discs, in screen
+// space: at cell size the mesh tips break into shards.
+func antennas(q *pose) {
+	for side := 0; side < 2; side++ {
+		part := uint8(1 + side)
+		base := q.part(v3(tPivot[part].x, tPivot[part].y, tPivot[part].z), part)
+		sx := float32(1)
+		if side == 0 {
+			sx = -1
+		}
+		tip := q.part(v3(sx*0.42, 2.37, -0.08), part)
+		bx, by, _ := q.screen(base)
+		tx, ty, _ := q.screen(tip)
+		n := int(max(abs(tx-bx), abs(ty-by))) + 1
+		for k := 0; k <= n; k++ {
+			u := float32(k) / float32(n)
+			stamp(int(bx+(tx-bx)*u), int(by+(ty-by)*u), 0x9399b2, tillyID+7)
+		}
+		col := uint32(0xf9e2af)
+		if side == 1 {
+			col = 0x89dceb
+		}
+		// a round tip on whole samples, so both tips keep the same shape
+		ts := clampi(int(0.34*q.scale+0.5), 3, 6)
+		x0, y0 := int(tx+0.5)-ts/2, int(ty+0.5)-ts/2
+		c0 := float32(ts-1) / 2
+		lim := float32(ts*ts)/4 - 0.3
+		for y := 0; y < ts; y++ {
+			for x := 0; x < ts; x++ {
+				dx, dy := float32(x)-c0, float32(y)-c0
+				if dx*dx+dy*dy > lim {
+					continue
+				}
+				c := col
+				if dx+dy < -c0 {
+					c = mix(col, 0xffffff, 0.35) // a highlight on the upper left
+				}
+				stamp(x0+x, y0+y, c, tillyID+1+int32(side))
+			}
+		}
 	}
-	tri(sx[0], sy[0], sz[0], sx[2], sy[2], sz[2], sx[1], sy[1], sz[1], col, faceID, faceEnd)
-	tri(sx[0], sy[0], sz[0], sx[3], sy[3], sz[3], sx[2], sy[2], sz[2], col, faceID, faceEnd)
-	tri(sx[0], sy[0], sz[0], sx[1], sy[1], sz[1], sx[2], sy[2], sz[2], col, faceID, faceEnd)
-	tri(sx[0], sy[0], sz[0], sx[2], sy[2], sz[2], sx[3], sy[3], sz[3], col, faceID, faceEnd)
+}
+
+// stamp writes one Tilly sample in front of everything else.
+func stamp(x, y int, col uint32, id int32) {
+	if x < 0 || y < 0 || x >= sw || y >= sh {
+		return
+	}
+	i := y*sw + x
+	if isTilly(sid[i]) && id == tillyID+7 {
+		return // the rod stays behind the head and the tip
+	}
+	sid[i], scol[i], depth[i] = id, col, 0.002
 }
 
 // tillySample colours one sample in her box: her own colour, an ink outline

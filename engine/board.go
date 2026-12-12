@@ -148,8 +148,8 @@ func buildings(hover, sel int32) {
 			col = mix(col, pal[pText], 0.25)
 		}
 		// a low plinth, like the body of a chip, then the tower on it
-		box(v3(x-w-0.5, 0, z-d-0.5), v3(x+w+0.5, 0.3, z+d+0.5), shade(col, 0.45), id)
-		box(v3(x-w, 0.3, z-d), v3(x+w, 0.3+h, z+d), shade(col, 0.62), id)
+		box(v3(x-w-0.5, 0, z-d-0.5), v3(x+w+0.5, 0.3, z+d+0.5), shade(col, 0.55), id)
+		box(v3(x-w, 0.3, z-d), v3(x+w, 0.3+h, z+d), shade(col, 0.85), id)
 		windows(i, x, z, w, d, h, col, state, search, hover, sel)
 	}
 }
