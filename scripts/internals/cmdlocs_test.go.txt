@@ -1,7 +1,8 @@
 package main
 
-// Copied into cmd/tuios by scripts/internals.py, run once, then removed.
-// It prints where each command's Run function is, as JSON lines.
+// Copied into a cobra program's folder by scripts/internals.py, run once,
+// then removed. It prints each command, its flags and where its Run
+// function is, as JSON lines. ROOT names the root command's constructor.
 
 import (
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 func TestInternalsDumpCommandLocations(t *testing.T) {
@@ -29,7 +31,14 @@ func TestInternalsDumpCommandLocations(t *testing.T) {
 		case c.Run != nil:
 			fn = c.Run
 		}
-		row := map[string]any{"path": c.CommandPath(), "hidden": c.Hidden, "aliases": c.Aliases}
+		var flags []map[string]string
+		c.LocalFlags().VisitAll(func(f *pflag.Flag) {
+			if !f.Hidden {
+				flags = append(flags, map[string]string{"name": f.Name, "type": f.Value.Type(), "usage": f.Usage})
+			}
+		})
+		row := map[string]any{"path": c.CommandPath(), "use": c.Use, "short": c.Short, "long": c.Long,
+			"hidden": c.Hidden, "aliases": c.Aliases, "flags": flags}
 		if fn != nil {
 			pc := reflect.ValueOf(fn).Pointer()
 			if f := runtime.FuncForPC(pc); f != nil {
@@ -44,5 +53,5 @@ func TestInternalsDumpCommandLocations(t *testing.T) {
 			walk(s)
 		}
 	}
-	walk(newRootCommand())
+	walk(ROOT())
 }

@@ -112,25 +112,33 @@ if not all((CACHE / f"{n}-{SHA[:12]}.json").exists() for n in ("options", "verbs
 optsj = dump("options", [])
 verbsj = dump("verbs", [])
 
-# Where each command's Run function is: one go test in cmd/tuios.
-LOCS = CACHE / f"cmdlocs-{SHA[:12]}.jsonl"
-if not LOCS.exists():
-    print("finding command locations", file=sys.stderr)
-    dst = SRC / "cmd" / "tuios" / "zz_internals_dump_test.go"
-    if dst.exists():
-        sys.exit(f"{dst} exists; remove it first")
-    shutil.copy(ROOT / "scripts" / "internals" / "cmdlocs_test.go.txt", dst)
-    try:
-        env = dict(ENV, INTERNALS_OUT=str(LOCS))
-        sh(nice(["go", "test", "-count=1", "-run", "TestInternalsDumpCommandLocations", "./cmd/tuios"]), env=env)
-    finally:
-        dst.unlink()
-cmdlocs = {}
-for line in LOCS.read_text().splitlines():
-    r = json.loads(line)
-    if r.get("file"):
-        r["file"] = os.path.relpath(r["file"], SRC)
-    cmdlocs[r["path"]] = r
+def dump_commands(pkg, root):
+    """Where each command's Run function is, with its flags: one go test in the
+    program's folder, with a test file copied in for the run."""
+    out = CACHE / f"cmdlocs-{pkg.replace('/', '_')}-{SHA[:12]}.jsonl"
+    if not out.exists():
+        print(f"finding command locations in {pkg}", file=sys.stderr)
+        dst = SRC / pkg / "zz_internals_dump_test.go"
+        if dst.exists():
+            sys.exit(f"{dst} exists; remove it first")
+        tmpl = (ROOT / "scripts" / "internals" / "cmdlocs_test.go.txt").read_text()
+        dst.write_text(tmpl.replace("ROOT()", root + "()"))
+        try:
+            env = dict(ENV, INTERNALS_OUT=str(out))
+            sh(nice(["go", "test", "-count=1", "-run", "TestInternalsDumpCommandLocations", "./" + pkg]), env=env)
+        finally:
+            dst.unlink()
+    rows = {}
+    for line in out.read_text().splitlines():
+        r = json.loads(line)
+        if r.get("file"):
+            r["file"] = os.path.relpath(r["file"], SRC)
+        rows[r["path"]] = r
+    return rows
+
+
+cmdlocs = dump_commands("cmd/tuios", "newRootCommand")
+weblocs = dump_commands("cmd/tuios-web", "newRootCmd")
 
 # ---------------------------------------------------------------- files
 ALL_FILES = sh(["git", "ls-files"]).split("\n")
@@ -545,18 +553,29 @@ for c in cmds:
     sym = None
     if loc.get("func") and shared_funcs[loc["func"]] > 1:
         loc = {}
-    if loc.get("file") and loc["file"].startswith("cmd/"):
+    if loc.get("file") and loc["file"].startswith("cmd/tuios/"):
         sym = strip_func(loc["func"])
         f, line = find_sym(loc["file"], sym)
         code.append({"path": loc["file"], "line": line or loc["line"], "sym": sym,
-                     "url": link(loc["file"], line or loc["line"])})
+                     "_url": link(loc["file"], line or loc["line"])})
     else:
         f, line, sym = find_use(words)
+        if not f:
+            # Commands built by a helper: use: "x" fields or add("x", ...).
+            f, line = find_grep("cmd/tuios", r'(\buse:\s*|\badd\(|use, short[^=]*:?= |control\("[^"]*", |\w+Command\()"' + re.escape(leaf) + r'[ "]')
+            sym = None
+            if f:
+                fn = None
+                for l in text(f).split("\n")[:line]:
+                    m = FUNC_RX.match(l)
+                    if m:
+                        fn = m.group(1)
+                sym = fn
         if f:
             code.append({"path": f, "line": line, "sym": sym, "_url": link(f, line)})
     verbs = verbs_used(sym) if sym else []
     # since: the first Use: line with this leaf, and never before the parent.
-    entry = hist["use"].get(leaf)
+    entry = hist["use"].get(leaf) or hist["quoted"].get(leaf)
     for i in range(2, len(words)):
         entry = latest(entry, hist["use"].get(words[i - 1]))
     sysid = rule_system("commands", path) or "client"
@@ -595,9 +614,56 @@ for f in GO_FILES:
     if f.startswith("internal/input/"):
         for m in re.finditer(r'Register\("([a-z0-9_]+)",\s*([A-Za-z_]\w*)', text(f)):
             handlers.setdefault(m.group(1), m.group(2))
+# The first place a quoted action name appears, for actions with no table row
+# and no registered handler: keys that a view reads itself.
+_help_hist = {}
+
+
+def help_first(desc, path):
+    """The first commit on main that adds a line with this help text to path."""
+    if not path:
+        return None
+    if path not in _help_hist:
+        p = CACHE / f"helplines-{path.replace('/', '_')}-{SHA[:12]}.json"
+        if p.exists():
+            _help_hist[path] = json.loads(p.read_text())
+        else:
+            log = sh(["git", "log", "--reverse", "--first-parent", "--format=@@C %H %cI %s", "-p", "--unified=0", "HEAD", "--", path])
+            adds, cur = [], None
+            for l in log.splitlines():
+                if l.startswith("@@C "):
+                    cur = (l.split(" ", 3) + [""])[1:4]
+                elif l.startswith("+") and not l.startswith("+++") and cur:
+                    adds.append([cur, l])
+            _help_hist[path] = adds
+            p.write_text(json.dumps(adds))
+    for cur, l in _help_hist[path]:
+        if desc in l:
+            return cur
+    return None
+
+
+quoted_sites, keyed_sites = {}, {}
+for f in GO_FILES:
+    if f.startswith("internal/config/") and not f.endswith("_test.go"):
+        for i, l in enumerate(text(f).split("\n"), 1):
+            m = re.match(r'\s*"([a-z][a-z0-9_]*)":\s*\{"', l)
+            if m:
+                keyed_sites.setdefault(m.group(1), (f, i, "default keys"))
+for pre in ("internal/config/", "internal/input/", "internal/app/", "cmd/guios/", "internal/"):
+    for f in GO_FILES:
+        if not f.startswith(pre) or f.endswith("_test.go"):
+            continue
+        fn = None
+        for i, l in enumerate(text(f).split("\n"), 1):
+            m = FUNC_RX.match(l)
+            if m:
+                fn = m.group(1)
+            for q in re.findall(r'"([a-z][a-z0-9_]*)"', l):
+                quoted_sites.setdefault(q, (f, i, fn))
 rows_by_action = collections.OrderedDict()
 for r in keysj:
-    rows_by_action.setdefault(r["action"], []).append(r)
+    rows_by_action.setdefault(r["action"] or "@" + r["scope"] + "|" + r["description"], []).append(r)
 act_found = 0
 for a, rows in rows_by_action.items():
     act_found += 1
@@ -613,17 +679,37 @@ for a, rows in rows_by_action.items():
     r0 = rows[0]
     fid = "key-" + re.sub(r"[^a-z0-9]+", "-", a.lower()).strip("-")
     code = []
+    fixed_desc = None
+    if a.startswith("@"):
+        # A key a view reads itself, with no action name: named by its scope
+        # and its words, and found by its help line.
+        sc, fixed_desc = a[1:].split("|", 1)
+        fid = "key-fixed-" + re.sub(r"[^a-z0-9]+", "-", (sc + " " + fixed_desc).lower()).strip("-")[:64].rstrip("-")
+        needle = '"' + fixed_desc + '"'
+        f, line = find_grep("internal/app", re.escape(needle))
+        if not f and ": " in fixed_desc:
+            # Help lines built from a prefix constant and the rest of the words.
+            needle = '"' + fixed_desc.split(": ", 1)[1] + '"'
+            f, line = find_grep("internal/app", re.escape(needle))
+        if f:
+            code.append({"path": f, "line": line, "sym": "help table", "_url": link(f, line)})
     base = re.sub(r"_?\d+$", "", a)
-    line = act_decl.get(a) or act_decl.get(base)
+    line = None if fixed_desc else (act_decl.get(a) or act_decl.get(base))
     if line:
         code.append({"path": "internal/config/actions.go", "line": line, "sym": "actionTable",
-                     "url": link("internal/config/actions.go", line)})
+                     "_url": link("internal/config/actions.go", line)})
     h = handlers.get(a)
     hf = hl = None
     if h:
         hf, hl = find_sym("internal/input", h)
         if hf:
             code.append({"path": hf, "line": hl, "sym": h, "_url": link(hf, hl)})
+    if not code and not fixed_desc:
+        for cand in (a, base + "_", base):
+            hit = keyed_sites.get(cand) or quoted_sites.get(cand)
+            if hit:
+                code.append({"path": hit[0], "line": hit[1], "sym": hit[2] or "keybinding", "_url": link(hit[0], hit[1])})
+                break
     scope_names = sorted({r.get("scope_name") for r in rows if r.get("scope_name")})
     sysid = rule_system("actions", a, " @" + ",".join(scopes)) or "input"
     tech = []
@@ -634,9 +720,9 @@ for a, rows in rows_by_action.items():
     if r0.get("fixed"):
         tech.append("tuios reads these keys itself, and they cannot be rebound.")
     sections = sorted({r.get("section") for r in rows if r.get("section")})
-    entry = hist["quoted"].get(a) or hist["quoted"].get(base)
+    entry = help_first(needle, code[0]["path"] if code else None) if fixed_desc else (hist["quoted"].get(a) or hist["quoted"].get(base))
     add({
-        "id": fid, "name": a, "kind": "key", "system": sysid,
+        "id": fid, "name": fixed_desc or a, "kind": "key", "system": sysid,
         "usage": " | ".join(keys) if keys else "no default key: bind it in [keybindings], or run it from the command palette",
         "keys": keys, "scopes": scope_names, "fixed": bool(r0.get("fixed")),
         "plain": r0.get("description", ""), "tech": " ".join(tech), "code": code,
@@ -715,6 +801,137 @@ for v in verbsj["verbs"]:
         "docs": doc_url(name) or "https://tuios.dev/docs/protocol-verbs",
     })
 
+# ---------------------------------------------------------------- tuios-web commands
+web_found = 0
+for path, r in weblocs.items():
+    if r.get("hidden") or " help" in path or " completion" in path:
+        continue
+    web_found += 1
+    words = path.split()
+    fid = "web-cmd-" + "-".join(words[1:]) if len(words) > 1 else "web-cmd-tuios-web"
+    code = []
+    if r.get("file", "").startswith("cmd/tuios-web/"):
+        sym = strip_func(r["func"])
+        f, line = find_sym(r["file"], sym)
+        code.append({"path": r["file"], "line": line or r["line"], "sym": sym, "_url": link(r["file"], line or r["line"])})
+    else:
+        f, line = find_grep("cmd/tuios-web", r'Use:\s*"' + re.escape(words[-1]))
+        if f:
+            code.append({"path": f, "line": line, "sym": "Use: " + words[-1], "_url": link(f, line)})
+    add({
+        "id": fid, "name": path, "kind": "command", "system": "web",
+        "usage": r["use"] if r["use"].startswith("tuios-web") else " ".join(words[:-1] + [r["use"]]),
+        "plain": r.get("short", ""), "long": r.get("long", ""),
+        "tech": f"A command of the tuios-web binary, defined in {code[0]['path']}." if code else "A command of the tuios-web binary.",
+        "flags": [{"name": x["name"], "type": x.get("type"), "usage": x.get("usage", "")} for x in r.get("flags") or []],
+        "code": code,
+        "since": since_of(hist["use"].get(words[-1])),
+        "docs": "https://tuios.dev/docs/cli-reference/tuios-web",
+        "parent": ("web-cmd-" + "-".join(words[1:-1]) if len(words) > 2 else "web-cmd-tuios-web") if len(words) > 1 else None,
+    })
+
+# ---------------------------------------------------------------- modes (key scopes)
+scope_rows = collections.OrderedDict()
+for r in keysj:
+    if r.get("scope") and r["scope"] != "unbound":
+        scope_rows.setdefault(r["scope"], []).append(r)
+for sc, rows in scope_rows.items():
+    fid = "mode-" + re.sub(r"[^a-z0-9]+", "-", sc)
+    f, line = find_grep("internal/config/keybind_scopes.go", r'= "' + re.escape(sc) + '"')
+    if not f:
+        f, line = find_grep("internal/config", '"' + re.escape(sc) + '"')
+    acts = []
+    for r in rows:
+        k = "key-" + re.sub(r"[^a-z0-9]+", "-", r["action"].lower()).strip("-")
+        if k not in acts:
+            acts.append(k)
+    sections = sorted({r["section"] for r in rows if r.get("section")})
+    add({
+        "id": fid, "name": rows[0].get("scope_name") or sc, "kind": "mode", "system": "input",
+        "usage": sc,
+        "plain": "", "tech": f"Key scope {sc}: {len(acts)} actions, read from the config tables " + ", ".join(sections) + ".",
+        "code": [{"path": f, "line": line, "sym": sc, "_url": link(f, line)}] if f else [],
+        "since": None,
+        "docs": "https://tuios.dev/docs/keybindings/keys-by-mode",
+        "members": acts,
+    })
+
+# ---------------------------------------------------------------- sidebar sections
+sec_src = text("internal/config/constants.go") or ""
+m = re.search(r"var SidebarSectionNames = \[\]string\{([^}]*)\}", sec_src)
+sec_names = [x.strip().strip('"') for x in m.group(1).split(",")] if m else []
+sec_names = [{"SidebarSectionCustom": "custom", "SidebarSectionPane": "pane"}.get(x, x) for x in sec_names] + ["spacer"]
+for name in sec_names:
+    key = {"custom": "config.SidebarSectionCustom:", "pane": "config.SidebarSectionPane:"}.get(name, '"' + name + '":')
+    f, line = find_grep("internal/app/sidebar_layout.go", re.escape(key)) if name != "spacer" else find_grep("internal/config/constants.go", r"const SidebarSectionSpacer")
+    add({
+        "id": "sidebar-" + name, "name": name, "kind": "sidebar", "system": "sidebar",
+        "usage": "appearance.sidebar.sections",
+        "plain": "", "tech": "",
+        "code": [{"path": f, "line": line, "sym": name, "_url": link(f, line)}] if f else [],
+        "since": None,
+        "docs": "https://tuios.dev/docs/session-rail",
+        "related": ["cfg-appearance--sidebar--sections"],
+    })
+
+# ---------------------------------------------------------------- agent programs (harness manifests)
+def manifest_added():
+    p = CACHE / f"manifests-{SHA[:12]}.json"
+    if p.exists():
+        return json.loads(p.read_text())
+    out = {}
+    cur = None
+    log = sh(["git", "log", "--reverse", "--first-parent", "--diff-merges=first-parent", "--no-renames",
+              "--diff-filter=A", "--name-only", "--format=@@C %H %cI %s", "HEAD", "--", "*manifests/*.toml"])
+    for line in log.splitlines():
+        if line.startswith("@@C "):
+            cur = (line.split(" ", 3) + [""])[1:4]
+        elif line.strip() and cur:
+            out.setdefault(os.path.basename(line.strip()), cur)
+    p.write_text(json.dumps(out))
+    return out
+
+
+import tomllib
+man_added = manifest_added()
+agent_found = 0
+for mp in sorted((SRC / "harness" / "manifests").glob("*.toml")):
+    agent_found += 1
+    mf = tomllib.loads(mp.read_text())
+    rel = os.path.relpath(mp, SRC)
+    name = mf.get("display_name") or mf["id"]
+    det = mf.get("detect") or {}
+    caps, tech = [], []
+    if det:
+        tech.append("Found by " + ", ".join(k for k in ("comm", "argv0", "argv_path", "exe_glob") if det.get(k)) + ".")
+    for sec, what in (("screen", "screen"), ("title", "window title"), ("notify", "notifications")):
+        rules = (mf.get(sec) or {}).get("rule") or []
+        if rules:
+            caps.append(what)
+            tech.append(f"{len(rules)} {what} rules.")
+    if (mf.get("transcript") or {}).get("reader"):
+        caps.append("transcript")
+        tech.append("Transcript reader " + mf["transcript"]["reader"] + ".")
+    if mf.get("resume"):
+        caps.append("resume")
+        tech.append("Resumes with " + " ".join(mf["resume"].get("argv", [])) + ".")
+    if mf.get("prompt_box"):
+        caps.append("drafts")
+    if mf.get("input"):
+        tech.append("Prompts are submitted with " + str(mf["input"].get("submit", "cr")) + (", bracketed paste" if mf["input"].get("bracketed_paste") else "") + ".")
+    plain = f"tuios knows {name}. It finds {name} in a pane and reads its state from the " + (", ".join(caps[:3]) or "process") + "."
+    if "resume" in caps:
+        plain += f" It can start {name} again on the same conversation."
+    add({
+        "id": "agent-" + mf["id"], "name": name, "kind": "agent", "system": "agents",
+        "usage": mf["id"] + ((" (also " + ", ".join(mf.get("aliases") or []) + ")") if mf.get("aliases") else ""),
+        "plain": plain, "tech": " ".join(tech),
+        "code": [{"path": rel, "line": 1, "sym": mp.name, "_url": link(rel, 1)}],
+        "since": since_of(man_added.get(mp.name)),
+        "docs": "https://tuios.dev/docs/libraries/harness",
+        "related": ["cmd-integration-install", "cmd-explain-agent-detect"],
+    })
+
 # ---------------------------------------------------------------- curated features
 for x in load_yaml("extra_features.yaml") or []:
     f = dict(x)
@@ -723,6 +940,12 @@ for x in load_yaml("extra_features.yaml") or []:
     if f.get("system") not in SYS:
         problems.append(f"{f['id']}: unknown system {f.get('system')}")
     add(f)
+
+# A curated feature with no since takes it from its first related feature.
+by_id = {f["id"]: f for f in features}
+for f in features:
+    if f.get("since") is None and f.get("related"):
+        f["since"] = next((by_id[r]["since"] for r in f["related"] if r in by_id and by_id[r].get("since")), None)
 
 # Every feature names a system that exists.
 for f in features:
@@ -804,7 +1027,7 @@ for fl in load_yaml("flows.yaml") or []:
 
 # ---------------------------------------------------------------- coverage
 def cov(kind, found):
-    mapped = [f for f in features if f["kind"] == kind]
+    mapped = [f for f in features if f["kind"] == kind and not f["id"].startswith("web-cmd-")]
     return {"found": found, "mapped": len(mapped),
             "withCode": sum(1 for f in mapped if f.get("code")),
             "withSince": sum(1 for f in mapped if f.get("since")),
@@ -817,7 +1040,11 @@ coverage = {
     "actions": cov("key", act_found),
     "config": cov("config", opt_found),
     "verbs": cov("protocol", verb_found),
-    "other": {k: sum(1 for f in features if f["kind"] == k) for k in ("mode", "pane", "sidebar", "agent", "other")},
+    "webCommands": {"found": web_found, "mapped": sum(1 for f in features if f["id"].startswith("web-cmd-"))},
+    "agentPrograms": {"found": agent_found, "mapped": sum(1 for f in features if f["kind"] == "agent" and f["id"].startswith("agent-"))},
+    "modes": {"found": len(scope_rows), "mapped": sum(1 for f in features if f["kind"] == "mode")},
+    "sidebarSections": {"found": len(sec_names), "mapped": sum(1 for f in features if f["kind"] == "sidebar")},
+    "other": {k: sum(1 for f in features if f["kind"] == k) for k in ("mode", "pane", "sidebar", "agent", "capability", "other")},
     "goFiles": {"total": len(GO_FILES), "inSystems": len(file_sys),
                 "unassignedDirs": dict(unassigned.most_common())},
 }
