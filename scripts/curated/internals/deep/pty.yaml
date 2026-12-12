@@ -1,0 +1,172 @@
+id: pty
+rev: 9accc5c2f
+what: >
+  A PTY (pseudo-terminal) is the fake terminal device every pane's program
+  runs on. Your shell, vim or an agent CLI thinks it talks to a real
+  terminal: it gets a size, it can switch to raw mode, and Ctrl+C sends it a
+  signal. tuios sits on the other end of that device. It writes your keys in
+  and reads everything the program prints. When you split a pane, tuios
+  makes a new PTY and starts your shell on it.
+why: >
+  Programs only behave like they do in a terminal when they run on a
+  terminal device. A pipe would turn off colours, line editing and job
+  control. So each pane gets a real kernel pseudo-terminal (ConPTY on
+  Windows). The design choice is that the daemon, not the screen you look
+  at, holds the controlling side, and that one package starts every pane
+  program, so the hard parts (a pane that inherits its size, a refused
+  terminal grab, an adopted PTY after a live upgrade) are solved once.
+how: |
+  ### Starting a pane
+  [Session.createPTY](code:internal/session/session.go#Session.createPTY)
+  resolves the shell and the start folder, builds the environment
+  ([Session.buildEnvFor](code:internal/session/session.go#Session.buildEnvFor)):
+  `TERM` (the client's value when its terminfo exists here, else
+  `xterm-256color`), `COLORTERM`, `TERM_PROGRAM`, and the tuios variables
+  `TUIOS_SESSION`, `TUIOS_PANE_ID`, a pane token and the pane's grants, the
+  socket path and the server name. For bash and zsh,
+  [shellinteg.Setup](code:internal/shellinteg#Setup) adds
+  OSC 133 prompt marks without editing your rc files. Then it calls
+  [ptyspawn.SpawnTTY](code:internal/ptyspawn/spawn.go#SpawnTTY).
+
+  ### ptyspawn
+  SpawnTTY allocates the PTY, sets its size in cells and pixels before the
+  child starts (so the program never sees a wrong size), makes the child a
+  session leader with the PTY as its controlling terminal, and starts it.
+  The kernel sometimes refuses the terminal grab with EPERM when a PTY
+  number is reused while an old session is still dying. SpawnTTY retries on
+  a fresh PTY, at most three times, and logs each retry. The standalone
+  client uses the same function in
+  [terminal.Window](code:internal/terminal/window.go#Window), so both paths
+  get the same fix.
+
+  ### The pane at run time
+  [installPTY](code:internal/session/session.go#Session.installPTY) wraps
+  the result in a [PTY](code:internal/session/session.go#PTY) and
+  [startPTY](code:internal/session/session.go#PTY.startPTY) starts its
+  goroutines:
+
+  - [readOutput](code:internal/session/session.go#PTY.readOutput) reads up
+    to 16 KiB at a time. On Unix it first waits in a poll on the master and
+    a wake pipe ([readGate](code:internal/session/pty_gate_unix.go#readGate);
+    a kqueue on macOS and the BSDs), so the reader can be paused at a byte
+    boundary for a live upgrade. Each read is copied once, appended to the
+    replay ring, queued to the subscribers and sent to the emulator.
+  - [monitorExit](code:internal/session/pty_reap.go#PTY.monitorExit) waits
+    for the process. For a pane adopted after an upgrade it is no longer the
+    daemon's child, so it peeks at the exit through a pidfd on new Linux
+    kernels.
+  - [forwardTerminalResponses](code:internal/session/session.go#PTY.forwardTerminalResponses)
+    writes the emulator's answers (cursor position, device attributes,
+    colours) back into the PTY, as a real terminal would.
+
+  ### Input
+  [PTY.Write](code:internal/session/session.go#PTY.Write) waits while a
+  delivery hold is on (while tuios types a message and Enter into an
+  agent's prompt, so your keys cannot land in the middle),
+  writes any pending size change first, and serialises writers with
+  `inputMu`. A write over 64 KiB takes the pane's single large-write slot
+  and goes in 64 KiB pieces, so a huge paste cannot interleave with another
+  one.
+
+  ### Size
+  [PTY.Resize](code:internal/session/session.go#PTY.Resize) picks a size
+  from the leases of the attached clients (the daemon's `window_size`
+  policy: latest, the default as in tmux, smallest or largest), records a resize mark at the current
+  output position, and tells the subscribers and the emulator. The kernel
+  size (TIOCSWINSZ, which sends SIGWINCH) is written through
+  [setWinsizeLocked](code:internal/session/pty_winsize.go#PTY.setWinsizeLocked),
+  which spaces out bursts during a drag, and puts back a size that a program
+  changed under it.
+
+  ### Back-pressure
+  A pane that floods output cannot grow memory without bound. Each
+  subscriber queue is bounded; a client that falls behind is marked gapped
+  and catches up from the ring or a snapshot. For graphics, the reader holds
+  for up to 250 ms when every client is behind on frames
+  ([holdForSlowSubscribers](code:internal/session/graphics_backpressure.go#PTY.holdForSlowSubscribers)),
+  so a video in a pane is paced to the slowest screen.
+
+  ### Exit
+  When the program exits, the pane closes, or with keep-open it stays and
+  shows the exit status ([exitNote](code:internal/session/keep_open.go#exitNote)).
+  `tuios run` and `wait-for` read the status from there. Closing a pane
+  hangs up its process group and kills it after a one-second grace.
+ties:
+  - {to: daemon, dir: both, over: "PTY.Write from Daemon.handleInput; PTY.broadcast into subscriber queues read by streamPTYOutput", mode: async, critical: true, why: "The daemon owns the PTYs and moves their bytes to and from clients.", code: {path: internal/session/session.go, sym: PTY.broadcast}}
+  - {to: vt, dir: out, over: "vtWriteChan chunks to the vtWriter goroutine; TakeResponses back to the PTY", mode: async, critical: false, why: "The headless emulator keeps the pane's screen for snapshots and answers terminal queries.", code: {path: internal/session/session.go, sym: PTY.sendResponsesLocked}}
+  - {to: sessions, dir: in, over: "Session.createPTY, ClosePTY, restorePTYWithGrants", mode: sync, critical: false, why: "A session decides when a pane starts, where, and with which grants.", code: {path: internal/session/session.go, sym: Session.createPTY}}
+  - {to: layout, dir: in, over: "MsgResize and lease changes call PTY.Resize, which writes TIOCSWINSZ", mode: async, critical: false, why: "A pane's rectangle on screen becomes the program's terminal size.", code: {path: internal/session/session.go, sym: PTY.Resize}}
+  - {to: agents, dir: out, over: "foreground process name and command line (readPaneForeground), activity times", mode: sync, critical: false, why: "Agent detection reads which program runs in the pane.", code: {path: internal/session/pane_foreground.go, sym: readPaneForeground}}
+  - {to: client, dir: both, over: "terminal.Window owns a PTY directly in a standalone session", mode: async, critical: true, why: "Without a daemon the client spawns and reads panes itself.", code: {path: internal/terminal/window_io.go, sym: Window.SendInput}}
+surfaces:
+  commands: [cmd-new-window, cmd-close-window, cmd-send-keys, cmd-send-text, cmd-run, cmd-run-command, cmd-wait-for, cmd-capture-pane, cmd-display-env, cmd-record-pane, cmd-list-windows]
+  keys: []
+  config: [cfg-shell--integration, cfg-shell--login]
+  sidebar: []
+  features: [verb-send-keys, verb-stream-pane, verb-pane-cwd, verb-run, verb-exec]
+numbers:
+  - {what: "machine code of the PTY files", value: "125 KB", how: "go tool nm -size and go tool addr2line on a build at 9accc5c2f, mapped by internals.json paths"}
+  - {what: "goroutines per idle pane", value: "3", how: "goroutine profile of a scratch daemon: readOutput (in poll), monitorExit (in waitid), forwardTerminalResponses"}
+  - {what: "OS threads per idle pane", value: "2", how: "Threads in /proc/PID/status went from 15 to 23 for four sessions of one pane; the poll and the exit wait each park a thread in a system call"}
+  - {what: "memory per extra idle pane in the daemon", value: "about 0.8 MB RSS", how: "three more sessions of one idle /bin/sh pane raised VmRSS from 21.6 to 24.0 MB"}
+  - {what: "one read through the daemon's output path", value: "1.3 us with no client, 1.5 us with one, 1.6 us with four; no allocations", how: "go test -bench PTYOutputChunk -benchmem ./internal/session (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
+  - {what: "graphics scan of each read", value: "67 ns per 128 bytes, 0.75 us per 16 KiB", how: "go test -bench PTYOutputScan ./internal/session"}
+failure: >
+  If the kernel refuses the terminal grab, ptyspawn retries on a new PTY and
+  reports a failure only after three attempts, so the pane shows an error
+  instead of an empty shell.
+
+  If the program exits, the reader sees end of file, the exit waiter records
+  the code and signal, and the pane closes or stays with its status shown.
+  If the program ignores the hang-up when you close its pane, it is killed
+  after one second.
+
+  If a client stops reading, its queue for the pane fills and it is cut off
+  from that stream (gapped). The program keeps running at full speed and
+  the client catches up from a snapshot. Only graphics output waits for
+  slow screens, and never more than 250 ms per hold.
+
+  If the emulator panics on some byte sequence, the daemon freezes that
+  pane's emulator and keeps the PTY and its program alive.
+history:
+  - {date: 2025-09-06, release: v0.0.5, what: "Every pane runs on a PTY from the first releases; the client owns them."}
+  - {date: 2025-12-18, release: v0.5.0, what: "The daemon owns the PTYs; Windows panes run on ConPTY."}
+  - {date: 2026-09-22, what: "One ptyspawn package for every pane, with the EPERM retry and the cwd reader."}
+  - {date: 2026-10-16, release: v0.10.1, what: "Keep a pane after its program exits and report the exit status."}
+  - {date: 2026-10-23, release: v0.11.0, what: "Readers wait on a poll gate (kqueue on macOS) so a live upgrade can quiesce them; PTY masters can be adopted across an exec."}
+  - {date: 2026-11-30, what: "Exit status of an adopted pane read from its pidfd on Linux 6.15 and later."}
+glossary:
+  - {term: PTY, def: "A pseudo-terminal: a pair of devices that looks like a terminal to the program on one side."}
+  - {term: master and slave, def: "The two ends of a PTY: tuios holds the master, the program runs on the slave."}
+  - {term: ConPTY, def: "The Windows pseudo console, the Windows counterpart of a PTY."}
+  - {term: SIGWINCH, def: "The signal a program gets when its terminal size changes."}
+  - {term: controlling terminal, def: "The terminal whose Ctrl+C and hang-up reach a process group."}
+  - {term: OSC 133, def: "Escape sequences a shell prints to mark the prompt, the command and its output."}
+  - {term: gapped, def: "A client that fell behind on a pane's stream and must catch up from a snapshot."}
+sequences:
+  - id: pane-spawn
+    title: A new pane starts its shell
+    participants:
+      - {id: s, label: Session, system: sessions}
+      - {id: p, label: ptyspawn, system: pty}
+      - {id: k, label: kernel, system: pty}
+      - {id: g, label: PTY goroutines, system: pty}
+    steps:
+      - {from: s, to: s, msg: build env and shell, note: "TERM, TUIOS_PANE_ID, token, OSC 133 rc.", code: {path: internal/session/session.go, sym: Session.buildEnvFor}}
+      - {from: s, to: p, msg: SpawnTTY, code: {path: internal/ptyspawn/spawn.go, sym: SpawnTTY}}
+      - {from: p, to: k, msg: open PTY, set size}
+      - {from: p, to: k, msg: start child, note: "EPERM: retry on a new PTY, up to 3 tries."}
+      - {from: s, to: g, msg: startPTY, note: "reader, exit waiter, reply forwarder.", code: {path: internal/session/session.go, sym: PTY.startPTY}}
+  - id: pane-read
+    title: One read from a pane
+    participants:
+      - {id: k, label: PTY master, system: pty}
+      - {id: r, label: readOutput, system: pty}
+      - {id: q, label: subscriber queues, system: daemon}
+      - {id: v, label: vtWriter, system: vt}
+    steps:
+      - {from: r, to: k, msg: poll, note: "Wakes on output or on a quiesce.", code: {path: internal/session/pty_gate_unix.go, sym: readGate.wait}}
+      - {from: k, to: r, msg: up to 16 KiB}
+      - {from: r, to: r, msg: copy, append to ring, code: {path: internal/session/session.go, sym: PTY.appendToBuffer}}
+      - {from: r, to: q, msg: broadcast, code: {path: internal/session/session.go, sym: PTY.broadcast}}
+      - {from: r, to: v, msg: vtChunk, code: {path: internal/session/session.go, sym: PTY.vtWriter}}

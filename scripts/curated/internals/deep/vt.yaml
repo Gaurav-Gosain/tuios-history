@@ -1,0 +1,162 @@
+id: vt
+rev: 9accc5c2f
+what: >
+  The VT is the terminal emulator inside tuios. A program in a pane prints
+  text and escape codes, such as "make this red" or "move the cursor to row
+  5". The VT reads those bytes and keeps the picture they draw: every cell,
+  its colour, the cursor, the scrollback. tuios then draws that picture
+  inside a pane, next to other panes, which a plain terminal cannot do. It
+  also answers the program's questions, such as "what size are you?".
+why: >
+  A window manager for terminals has to be a terminal itself, once for each
+  pane. tuios keeps two copies of each pane's screen: a headless one in the
+  daemon, so a client that attaches later can get the picture at once, and
+  one in each client that draws it. The design choice is one emulator
+  library, tuios.dev/vt, behind one Terminal interface, in pure Go by
+  default so tuios builds without cgo, with an optional libghostty-vt
+  backend behind the ghostty build tag. Cells are stored compactly because
+  there are many copies of every screen.
+how: |
+  ### The interface
+  [Terminal](code:vt/terminal.go#Terminal) is what the rest of tuios sees:
+  Write raw bytes in, TakeResponses for the replies the program asked for,
+  Resize, CellAt to read the grid, scrollback reads, modes, cursor, title,
+  and graphics state. [New](code:vt/new_pure.go#New) returns the pure-Go
+  [Emulator](code:vt/emulator.go#Emulator); with `-tags ghostty`,
+  [NewGhosttyTerminal](code:vt/ghostty_terminal.go#NewGhosttyTerminal) wraps
+  libghostty-vt through cgo and keeps a shadow grid for the parts tuios
+  needs. `vt.Backend` says which one a binary has.
+
+  ### Parsing
+  [Emulator.Write](code:vt/emulator.go#Emulator.Write) has three fast paths
+  before the general state machine: a run of printable ASCII in the ground
+  state goes to [printASCIIRun](code:vt/utf8.go#Emulator.printASCIIRun) as
+  one call, a bare LF or CR is handled inline, and the payload of a long
+  APC or DCS string (kitty graphics, sixel) is copied in one run. Everything
+  else goes byte by byte through [seqParser](code:vt/parser.go#seqParser),
+  which dispatches to tables of handlers by kind and command: control
+  characters, ESC, CSI, OSC, DCS and APC
+  ([handlers](code:vt/handlers.go#handlers)). Grapheme clusters (emoji,
+  combining marks, flags) are joined before they reach a cell; cells that
+  cannot join skip the segmenter.
+
+  ### Memory layout
+  A screen is a [grid](code:vt/grid.go#grid) of rows; each
+  [cell](code:vt/compact_cell.go#cell) is 8 bytes: a rune (or an index into
+  an interned cluster table), a 16-bit index into a per-grid style table,
+  a width and flags. A style or link is stored once per grid however many
+  cells use it, so a screen of 200 by 50 coloured cells is about 80 KB.
+  Rows nothing printed on share one blank cell. The alternate screen is
+  allocated only when a program uses it, and its cells are given back by the
+  daemon's cleanup pass. Scrolling rotates rows instead of copying cells.
+
+  ### Scrollback
+  Lines that scroll off the top go to a
+  [Scrollback](code:vt/scrollback.go#Scrollback) ring, 10000 lines by
+  default (`appearance.scrollback_lines`). A line is stored encoded
+  ([encodeLine](code:vt/scrollback.go#Scrollback.encodeLine)): its text as
+  UTF-8 with a style or link written only where it changes, up to its last
+  non-blank cell. A plain log line costs its length in bytes. Reads decode
+  through a small cache. On resize, wrapped lines reflow.
+
+  ### Protocols
+  The emulator covers VT100 to xterm: scroll regions, left and right
+  margins, tab stops, character sets, insert mode, selective erase, mouse
+  modes, focus reports, bracketed paste and synchronized output (mode 2026).
+  It handles the kitty keyboard protocol and modifyOtherKeys, kitty graphics
+  (with shared memory and temporary files), sixel, OSC 4/10/11/12 colours,
+  OSC 7 working folder, OSC 8 links, OSC 66 text sizing, OSC 9, 99 and 777 notifications, OSC
+  9;4 progress, OSC 52 clipboard, OSC 133 shell marks, and OSC 7501, the
+  Program Status Protocol. Mode 2031 tells a program when the theme turns
+  light or dark.
+
+  ### Snapshots
+  [snapshot.CapturePacked](code:vt/snapshot/capture.go#CapturePacked) turns
+  a screen (and optionally some scrollback) into a
+  [State](code:vt/snapshot/state.go#State) with packed cells, under the
+  emulator's lock for about a millisecond.
+  [snapshot.Apply](code:vt/snapshot/apply.go#Apply) writes it into another
+  emulator. This is how a client that attaches, or reconnects after an
+  upgrade, gets each pane's picture before it follows the live stream.
+
+  ### Where it runs
+  In the daemon, each pane has one emulator fed by its vtWriter goroutine;
+  its replies go back into the PTY. In each client, each window has its own
+  emulator fed from the daemon's stream; its replies are dropped because
+  the daemon already answered. The renderer reads cells from the client's
+  copy.
+ties:
+  - {to: pty, dir: in, over: "vtChunk on vtWriteChan (bytes, stream position, size changes); TakeResponses written back to the PTY", mode: async, critical: false, why: "The daemon's emulator must see every byte to answer queries and keep a picture for new clients.", code: {path: internal/session/session.go, sym: PTY.vtWriter}}
+  - {to: daemon, dir: out, over: "snapshot.CapturePacked into TerminalStatePayload for MsgGetTerminalState", mode: sync, critical: false, why: "A client that attaches gets the screen at once instead of replaying all output.", code: {path: vt/snapshot/capture.go, sym: CapturePacked}}
+  - {to: client, dir: in, over: "terminal.Window.WriteOutput feeds MsgPTYOutput bytes into the window's emulator", mode: async, critical: true, why: "The client keeps its own copy of each pane to draw from.", code: {path: internal/terminal/window_io.go, sym: Window.WriteOutput}}
+  - {to: render, dir: out, over: "CellAt, Render, cursor and mode reads under the window's lock", mode: sync, critical: true, why: "The compositor reads the cells of each visible pane.", code: {path: vt/terminal.go, sym: Terminal}}
+  - {to: input, dir: out, over: "kitty keyboard flags, modifyOtherKeys and mouse modes decide how a key or click is encoded", mode: sync, critical: true, why: "A key must reach the program in the encoding it asked for.", code: {path: internal/input/pane_key.go, sym: paneKeyBytes}}
+  - {to: copy, dir: out, over: "scrollback reads and OSC 133 marks for copy mode, search and the scrollback browser", mode: sync, critical: false, why: "Copy mode works on the emulator's history.", code: {path: vt/scrollback.go, sym: Scrollback}}
+  - {to: appearance, dir: in, over: "theme palette and default colours (SetDefault colours, mode 2031 notices)", mode: sync, critical: false, why: "A pane's ANSI colours follow the tuios theme.", code: {path: vt/emulator.go, sym: Emulator}}
+  - {to: sessions, dir: out, over: "scrollback saved to disk and restored with snapshot.ApplyHistory", mode: sync, critical: false, why: "A restored pane shows its old history.", code: {path: internal/session/scrollback_persist.go, sym: restoreHistory}}
+surfaces:
+  commands: [cmd-capture-pane]
+  keys: []
+  config: [cfg-appearance--scrollback-lines]
+  sidebar: []
+  features: []
+numbers:
+  - {what: "machine code of the vt module and its helpers", value: "445 KB", how: "go tool nm -size and go tool addr2line on a build at 9accc5c2f, mapped by internals.json paths"}
+  - {what: "size of one grid cell", value: "8 bytes", how: "the cell struct in vt/compact_cell.go: uint32 rune, uint16 style, uint8 width, uint8 flags"}
+  - {what: "write throughput, plain log output", value: "126 MB/s, no allocations", how: "go test -bench EmulatorWriteHeavyOutput -benchmem ./vt (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
+  - {what: "write throughput, coloured log and full-screen repaint", value: "34 MB/s coloured, 141 MB/s repaint", how: "same benchmark, the colored-log and fullscreen-repaint cases"}
+  - {what: "scrolling throughput", value: "210 MB/s with scrollback, 272 MB/s on the alternate screen", how: "go test -bench EmulatorScrollThroughput ./vt"}
+  - {what: "kitty graphics and sixel", value: "371 MB/s of kitty APC data, sixel decode 175 MB/s", how: "go test -bench 'WriteKittyAPC|DecodeSixel' ./vt"}
+  - {what: "snapshot of one screen for an attaching client", value: "24 KB on the wire packed (148 KB unpacked), 50 us to decode", how: "go test -bench WireTerminalStateApply ./internal/session, palette screen-only case"}
+failure: >
+  A byte sequence the emulator does not know is ignored, as in a real
+  terminal. The buffer for one OSC, DCS or APC string has a cap, so a huge
+  string cannot grow memory without bound. If a handler panics, the daemon catches it, counts the fault
+  and, after repeated faults, freezes that pane's emulator: the program
+  keeps running, the pane stops updating in the daemon's copy, and the
+  client's copy keeps drawing the live stream.
+history:
+  - {date: 2025-10-22, what: "The vt package is vendored into tuios from a fork of Charm's x/vt, so go install works."}
+  - {date: 2025-11-06, what: "Scrollback soft wrapping for resize."}
+  - {date: 2026-07-26, what: "Scrolling rotates rows instead of copying cells; the alternate screen stops filling scrollback."}
+  - {date: 2026-10-15, release: v0.10.0, what: "The emulator becomes its own module, tuios.dev/vt (vt/v0.1.0), with a documented API."}
+  - {date: 2026-10-15, release: v0.10.0, what: "Mode 2031 light and dark reports; replies readable without a blocking goroutine (TakeResponses)."}
+  - {date: 2026-09-06, what: "Scrollback lines packed to 24 bytes a cell."}
+  - {date: 2026-09-22, what: "A plain ASCII cell of a scrolled-off line is stored as its byte."}
+  - {date: 2026-11-04, what: "Plain cells store only their content on scroll; register functions kept out of line."}
+  - {date: 2026-12-12, what: "History encoded straight from the compact cells."}
+glossary:
+  - {term: emulator, def: "A program that reads terminal bytes and keeps the screen they draw."}
+  - {term: escape sequence, def: "Bytes that start with ESC and tell the terminal to do something instead of printing."}
+  - {term: CSI, def: "Control Sequence Introducer, ESC [, the start of most cursor and colour commands."}
+  - {term: OSC, def: "Operating System Command, ESC ], used for titles, colours, links and notifications."}
+  - {term: grapheme cluster, def: "What a person sees as one character, which can be several code points."}
+  - {term: scrollback, def: "The lines that scrolled off the top of the screen."}
+  - {term: alternate screen, def: "A second screen full-screen programs like vim draw on; the main screen comes back when they exit."}
+  - {term: snapshot, def: "A copy of a screen's state that another emulator can load."}
+  - {term: libghostty-vt, def: "Ghostty's terminal emulator as a C library; an optional backend."}
+sequences:
+  - id: vt-attach-snapshot
+    title: A new client gets a pane's picture
+    participants:
+      - {id: c, label: client, system: client}
+      - {id: d, label: daemon, system: daemon}
+      - {id: e, label: pane emulator, system: vt}
+      - {id: w, label: window emulator, system: vt}
+    steps:
+      - {from: c, to: d, msg: MsgGetTerminalState}
+      - {from: d, to: e, msg: CapturePacked, note: "Screen and some history, at a stream position.", code: {path: vt/snapshot/capture.go, sym: CapturePacked}}
+      - {from: d, to: c, msg: TerminalStatePayload}
+      - {from: c, to: w, msg: snapshot.Apply, code: {path: vt/snapshot/apply.go, sym: Apply}}
+      - {from: c, to: d, msg: MsgSubscribePTY from seq, note: "Live bytes from the snapshot's position."}
+  - id: vt-query
+    title: A program asks for the cursor position
+    participants:
+      - {id: p, label: program, system: pty}
+      - {id: e, label: pane emulator, system: vt}
+      - {id: f, label: reply forwarder, system: pty}
+    steps:
+      - {from: p, to: e, msg: "CSI 6 n", note: "Through the pane reader and vtWriter."}
+      - {from: e, to: e, msg: queue reply, code: {path: vt/terminal.go, sym: Terminal}}
+      - {from: e, to: f, msg: OnResponse wake, code: {path: internal/session/session.go, sym: PTY.wakeResponses}}
+      - {from: f, to: p, msg: "CSI row;col R", code: {path: internal/session/session.go, sym: PTY.sendResponsesLocked}}
