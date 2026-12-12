@@ -320,7 +320,7 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     let h = '<div class="irow"><input id="fq" type="search" placeholder="search ' + s.n + ' features of ' + esc(s.name) + '" aria-label="Search the features of this system" value="' + esc(fquery) + '"></div>';
     if (s.via) h += '<p class="muted">' + s.via + ' more features of other systems are reached through ' + esc(s.name) + '.</p>';
     if (!s.n) h += '<p class="muted">' + esc(s.name) + ' has no commands, keys or options of its own. It works under the systems above it.</p>';
-    return h + Object.entries(byKind).map(([k, l]) => '<details open><summary>' + esc(k) + ' <span class="muted">' + l.length + '</span></summary><ul class="res">' + l.map(f => '<li>' + featLink(f) + (f.plain ? ' <span class="muted">' + esc(f.plain.split('. ')[0].slice(0, 90)) + '</span>' : '') + '</li>').join('') + '</ul></details>').join('');
+    return h + Object.entries(byKind).map(([k, l]) => '<details open><summary>' + esc(k) + ' <span class="muted">' + l.length + '</span></summary><ul class="res">' + l.map(f => '<li>' + featLink(f) + (f.plain ? ' <span class="muted">' + esc(f.plain.split(/(?<=\.)\s/)[0]) + '</span>' : '') + '</li>').join('') + '</ul></details>').join('');
   }
 
   function systemView(s) {
