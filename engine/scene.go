@@ -153,15 +153,11 @@ func shadeCells(t float32) {
 			if sid[ib] != 0 && (sid[ia] == 0 || depth[ib] < depth[ia]) {
 				pick[ci] = sid[ib]
 			}
-			if sid[ia] == faceID || sid[ib] == faceID {
-				// the face stays solid colour: eyes, blush and mouth
-				put(c, r, gUpper, faceSample(ia), faceSample(ib), 0)
-				pick[ci] = tillyID
-				continue
-			}
-			if sid[ia] == tillyID && sid[ib] == tillyID && sedge[ia] != 1 && sedge[ib] != 1 {
-				tillyCell(c, r, mix(scol[ia], scol[ib], 0.5))
-				pick[ci] = tillyID
+			if tDrawn && c >= tBox[0] && c <= tBox[2] && r >= tBox[1] && r <= tBox[3]+1 {
+				put(c, r, gUpper, tillySample(ia, c, r*2, sky0, sky1, outline), tillySample(ib, c, r*2+1, sky0, sky1, outline), 0)
+				if isTilly(sid[ia]) || isTilly(sid[ib]) {
+					pick[ci] = tillyID
+				}
 				continue
 			}
 			if sid[ia] != 0 && sid[ia] == sid[ib] && sedge[ia] == 0 && sedge[ib] == 0 && sface[ia] == sface[ib] {
