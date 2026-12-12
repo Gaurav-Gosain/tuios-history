@@ -1,0 +1,200 @@
+# Deep page for build, test and release. Hand-written; checked against the code at rev.
+id: build
+rev: 9accc5c2f
+what: |-
+  This system is how tuios is checked and shipped. Every change runs through thousands of unit tests, end-to-end tests that drive the real binary in a terminal, a property fuzzer and a set of source checks. A release is one static binary per platform with a published checksum, so tuios update can download it and check it before it replaces the old one. For example, a pull request that makes the binary larger gets a comment with the size change, and a build over the size ceiling fails.
+why: |-
+  tuios runs your shells and agents for days, so a crash or a hang loses work. The tests drive the real program, not only its parts, because most past bugs were in how parts meet. One binary with no C dependencies installs anywhere, and a size ceiling keeps the program light as features land.
+how: |-
+  ### Release builds
+
+  .goreleaser.yml builds tuios for linux, darwin, windows, freebsd and openbsd with CGO_ENABLED=0, -trimpath and -ldflags "-s -w". scripts/ldflags.sh adds -funcalign=16 on amd64. scripts/goflags.sh turns scripts/noinline-packages.txt, 147 lines that name cold packages, into -gcflags=PATTERN=-l, because inlining there buys no speed and costs about 1.1 MB of function tables. A package goes on that list only when no hot path calls it: drawing a frame, key and mouse input, the PTY read loop and the daemon pane streams. A lint test fails any build path that does not read the list. Extra builds link libghostty-vt behind the ghostty build tag. scripts/ghostty-lib.sh builds it at a pinned commit and checks the tarball signature with a small minisign checker in Go, and zig is the C compiler for each cgo target. tuios-web and an Android build of tuios come from the same file.
+
+  ### Size ceiling
+
+  scripts/binary-size.sh builds tuios the way the release does and fails when a target is over the ceiling, 60,000,000 bytes at this rev. The binary-size workflow posts the size against main on every pull request, and the pull request states the cost in its body. Size choices that matter: sketch/core instead of full sketch, the fuzzer in its own binary (cmd/tuios-fuzz) so no test code ships, and the noinline list.
+
+  ### The gate
+
+  scripts/check.sh is the deterministic gate that just check runs: gofmt and goimports, go vet (also with the ghostty tag when the library is built), golangci-lint, the internal/lint source checks, govulncheck, go fix modernizers as a report, gopls check on changed files, and go mod tidy for every module with library-pins.sh. With --changed it checks only what the branch changed. internal/lint holds 37 files of tests that read the source and reject patterns the compiler accepts, such as a hard-coded colour in render code or a child process started outside the helpers.
+
+  ### Tests and lanes
+
+  just test runs go test over the main module and every library module. internal/app and internal/session tests mostly wait on a PTY, a daemon or a timer, so scripts/go-test-lanes.sh splits each of those packages across several go test processes at once, each with its own test binary, and runs the rest beside them. The e2e module (e2e/tui) drives real tuios processes in a PTY with tuitest, and CI runs it on the real binary. Idle tests count wakeups and goroutines. scripts/full-suite-passed.sh says whether a commit passed both the full CI run and the full e2e run, and main moves forward only on such a commit.
+
+  ### Fuzzing
+
+  internal/fuzz is a target-agnostic property fuzzer: an action alphabet, a seeded generator biased toward the shapes that broke tuios before, a driver loop (`internal/fuzz/run.go:Run`) and a shrinker. A `Target` applies one action and reports which invariants the state breaks. One target drives app.OS in process through its real Update. Another replays the same actions against the real binary in a PTY. The fuzz workflow runs on a schedule and uploads the failing input. There are also 100 native Go fuzz tests.
+
+  ### Releases and update
+
+  internal/release finds published releases through a Source interface, so tests never call the network. `Checksums.Verify` checks a downloaded archive against the published SHA-256 list, and an archive with no listed digest is an error. tuios update, plugin installs from releases and the host binary sync all call it before they use a download. tuios doctor checks the shell, agents and keep-awake setup and prints what to fix.
+refs:
+- path: internal/fuzz/run.go
+  line: 160
+  sym: Run
+  why: The fuzz driver loop
+- path: internal/fuzz/run.go
+  line: 28
+  sym: Target
+  why: What a fuzz target implements
+- path: internal/release/assets.go
+  line: 112
+  sym: Checksums.Verify
+  why: Checks a download against its digest
+- path: internal/release/release.go
+  line: 61
+  sym: Source
+  why: Release lookup that tests can fake
+- path: scripts/binary-size.sh
+  why: Builds like the release and checks the ceiling
+- path: scripts/noinline-packages.txt
+  why: Cold packages built with inlining off
+- path: scripts/check.sh
+  why: The deterministic gate
+- path: scripts/go-test-lanes.sh
+  why: Splits slow test packages across processes
+- path: .goreleaser.yml
+  why: Release builds
+- path: cmd/tuios-fuzz/main.go
+  why: The fuzzer as its own binary
+ties:
+- to: client
+  dir: out
+  over: fuzz Target, app.OS Update
+  mode: sync
+  why: The in-process fuzz target drives the real client model.
+  critical: false
+- to: daemon
+  dir: out
+  over: e2e/tui, tuitest
+  mode: async
+  why: e2e tests start real daemons and clients in a PTY.
+  critical: false
+- to: vt
+  dir: out
+  over: ghostty build tag, ghostty-lib.sh
+  mode: sync
+  why: Extra release builds link libghostty-vt.
+  critical: false
+- to: cli
+  dir: out
+  over: cmd-update, cmd-doctor
+  mode: sync
+  why: tuios update and tuios doctor ship with the CLI.
+  critical: false
+- to: libraries
+  dir: both
+  over: go.work, library-pins.sh
+  mode: sync
+  why: The gate tests and tidies every library module.
+  critical: false
+- to: web
+  dir: out
+  over: learn-web.yml, perf-budget.json
+  mode: sync
+  why: CI builds the browser build and checks its budget.
+  critical: false
+- to: trp
+  dir: out
+  over: trp-python.yml, trp-typescript.yml
+  mode: sync
+  why: CI checks the TRP SDKs against the Go server.
+  critical: false
+surfaces:
+  commands:
+  - cmd-doctor
+  - cmd-doctor-agents
+  - cmd-doctor-keep-awake
+  - cmd-doctor-shell
+  - cmd-thanks
+  - cmd-tutor
+  - cmd-update
+  keys: []
+  config: []
+  sidebar: []
+  features: []
+numbers:
+- what: Release-shaped binary, linux/amd64
+  value: 54,927,520 bytes (52.38 MiB), 5,072,480 under the ceiling
+  how: scripts/binary-size.sh linux/amd64 at this rev, Go 1.27.5.
+- what: Test functions
+  value: 7,775, of which 2,532 in e2e
+  how: grep for func Test in every _test.go file of the repository.
+- what: Go fuzz tests and benchmarks
+  value: 100 and 155
+  how: grep for func Fuzz and func Benchmark in _test.go files.
+- what: Go files and lines in the repository
+  value: 6,196 files, 1,362,353 lines
+  how: git ls-files *.go and wc -l, tests and every module included.
+- what: Saved by the noinline list
+  value: about 1.1 MB
+  how: As scripts/noinline-packages.txt documents it, from docs/perf.md.
+failure:
+- when: A pull request makes the binary larger than the ceiling
+  then: The size job fails.
+  recover: Cut the cost, or raise the ceiling on purpose in its own commit with docs/perf.md.
+- when: A downloaded release has no listed checksum
+  then: tuios update refuses it.
+  recover: Download a release that has a checksum list.
+- when: The scheduled fuzz run finds a broken invariant
+  then: The run fails and uploads the shrunk input.
+  recover: Replay the input with tuios-fuzz and fix the bug.
+history:
+- date: '2025-10-20'
+  what: Automated releases with GoReleaser.
+- date: '2026-08-13'
+  what: 'The property fuzzer: action alphabet, seeded generator and shrinker.'
+- date: '2026-09-26'
+  what: CI fails when the release binary grows past its size budget.
+- date: '2026-09-27'
+  what: Source checks as tests start with hard-coded colours in render code.
+- date: '2026-10-22'
+  what: One gate for the deterministic Go checks.
+- date: '2026-11-12'
+  what: Inlining off in cold packages in every tuios build.
+glossary:
+- term: Gate
+  def: The set of checks a change must pass before it is ready.
+- term: Ceiling
+  def: The largest size the release binary may have.
+- term: Shrinker
+  def: The part of the fuzzer that cuts a failing input down to the smallest one that still fails.
+- term: Lane
+  def: One go test process that runs part of a slow package.
+sequences:
+- id: pr-gate
+  title: A change goes through the gate
+  participants:
+  - id: dev
+    label: Contributor
+    system: build
+  - id: ck
+    label: just check
+    system: build
+  - id: ci
+    label: CI
+    system: build
+  - id: size
+    label: size job
+    system: build
+  steps:
+  - from: dev
+    to: ck
+    msg: check --changed
+    code:
+      path: scripts/check.sh
+  - from: dev
+    to: ci
+    msg: push
+  - from: ci
+    to: ci
+    msg: unit, lanes, e2e
+  - from: ci
+    to: size
+    msg: binary-size.sh
+    code:
+      path: scripts/binary-size.sh
+  - from: size
+    to: dev
+    msg: size vs main comment
