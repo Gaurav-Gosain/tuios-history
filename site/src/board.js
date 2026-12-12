@@ -41,18 +41,30 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     // a system the stack does not name joins the terminal UI layer
     const extra = sys.filter(s => !placed.has(s.id)).map(s => s.id);
     layers = LAYERS.map((l, i) => ({ ...l, k: LAYERS.length - 1 - i, list: [...l.systems, ...(l.id === 'tui' ? extra : [])].map(id => byId.get(id)).filter(Boolean) }));
+    // a phone folds a wide layer into two rows, so the stack stays narrow
+    const narrow = innerWidth < 760;
     let maxW = 0;
     for (const L of layers) {
       if (L.list.length > 5) L.list.forEach(s => { s.w = 4.6; });
-      L.width = L.list.reduce((a, s) => a + s.w, 0) + GAP * Math.max(0, L.list.length - 1);
+      const per = narrow && L.list.length > 4 ? Math.ceil(L.list.length / 2) : L.list.length;
+      L.rows = [];
+      for (let i = 0; i < L.list.length; i += per) L.rows.push(L.list.slice(i, i + per));
+      L.width = Math.max(...L.rows.map(r => r.reduce((a, s) => a + s.w, 0) + GAP * Math.max(0, r.length - 1)), 0);
       maxW = Math.max(maxW, L.width);
     }
     slabs = [];
-    for (const L of layers) {
-      const z = -L.k * ROW_Z, y = L.k * ROW_Y;
-      let x = -L.width / 2;
-      for (const s of L.list) { s.x = x + s.w / 2; s.z = z; s.y0 = y; s.col = L.col; s.layer = L; x += s.w + GAP; }
-      slabs.push({ x: 0, z, w: L.width + 3, d: ROW_Z - 0.8, y, col: L.col, name: L.name });
+    let zAt = 0, yAt = 0;
+    for (const L of [...layers].reverse()) {
+      const n = Math.max(1, L.rows.length);
+      L.rows.forEach((row, ri) => {
+        // a folded row stands behind and above the first, so both show
+        const z = zAt - ri * ROW_Z, y = yAt + ri * ROW_Y * 0.7, rw = row.reduce((a, s) => a + s.w, 0) + GAP * Math.max(0, row.length - 1);
+        let x = -rw / 2;
+        for (const s of row) { s.x = x + s.w / 2; s.z = z; s.y0 = y; s.col = L.col; s.layer = L; x += s.w + GAP; }
+        slabs.push({ x: 0, z, w: L.width + 3, d: ROW_Z - 0.8, y, col: L.col, name: ri ? '' : L.name });
+      });
+      if (!L.rows.length) slabs.push({ x: 0, z: zAt, w: 3, d: ROW_Z - 0.8, y: yAt, col: L.col, name: L.name });
+      zAt -= n * ROW_Z; yAt += ROW_Y * (1 + 0.7 * (n - 1));
     }
     // libraries and build stand beside the stack, on a slab of their own
     const side = SIDE.systems.map(id => byId.get(id)).filter(Boolean);
@@ -328,10 +340,10 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   }
   function overview() {
     const w = bbox.x1 - bbox.x0, tanY = Math.tan((innerWidth < 760 ? 0.85 : 0.7) / 2);
-    const tanX = tanY * innerWidth / innerHeight, frac = innerWidth < 760 ? 0.95 : 0.64, p = 0.3;
+    const tanX = tanY * innerWidth / innerHeight, frac = innerWidth < 760 ? 0.84 : 0.64, p = 0.3;
     const vert = (bbox.y1 - bbox.y0) * Math.cos(p) + (bbox.z1 - bbox.z0) * Math.sin(p);
-    const dist = Math.max(w / (2 * tanX * frac), vert / (2 * tanY * 0.9));
-    Object.assign(S.goal, { x: (bbox.x0 + bbox.x1) / 2, y: (bbox.y0 + bbox.y1) / 2, z: (bbox.z0 + bbox.z1) / 2, dist, yaw: 0, pitch: p });
+    const dist = Math.max(w / (2 * tanX * frac), vert / (2 * tanY * (innerWidth < 760 ? 0.72 : 0.9)));
+    Object.assign(S.goal, { x: (bbox.x0 + bbox.x1) / 2, y: (bbox.y0 + bbox.y1) / 2 + (innerWidth < 760 ? vert * 0.1 : 0), z: (bbox.z0 + bbox.z1) / 2, dist, yaw: 0, pitch: p });
     S.dirty = true;
   }
 
