@@ -1,0 +1,48 @@
+package main
+
+// Copied into cmd/tuios by scripts/internals.py, run once, then removed.
+// It prints where each command's Run function is, as JSON lines.
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"runtime"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+func TestInternalsDumpCommandLocations(t *testing.T) {
+	out, err := os.Create(os.Getenv("INTERNALS_OUT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	enc := json.NewEncoder(out)
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		var fn any
+		switch {
+		case c.RunE != nil:
+			fn = c.RunE
+		case c.Run != nil:
+			fn = c.Run
+		}
+		row := map[string]any{"path": c.CommandPath(), "hidden": c.Hidden, "aliases": c.Aliases}
+		if fn != nil {
+			pc := reflect.ValueOf(fn).Pointer()
+			if f := runtime.FuncForPC(pc); f != nil {
+				file, line := f.FileLine(f.Entry())
+				row["func"] = f.Name()
+				row["file"] = file
+				row["line"] = line
+			}
+		}
+		_ = enc.Encode(row)
+		for _, s := range c.Commands() {
+			walk(s)
+		}
+	}
+	walk(newRootCommand())
+}

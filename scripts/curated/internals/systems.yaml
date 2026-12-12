@@ -1,0 +1,1322 @@
+# The big parts of tuios. paths are globs on repo-relative file paths: a
+# pattern ending in / is a folder and everything under it; the longest
+# pattern that matches a file wins. key_files name a path and a symbol, and
+# internals.py finds the line. Keep plain to two or three short sentences in
+# simple English; tech is for an engineer.
+
+- id: daemon
+  name: Daemon
+  group: core
+  since: v0.5.0
+  plain: >
+    The daemon is a small background program that keeps your terminals alive.
+    It runs the shells, so closing the tuios window does not kill them. Every
+    tuios window, command and agent talks to it.
+  tech: >
+    internal/session is the daemon: one process per user (per --server name)
+    that owns every session, window, workspace and PTY. It listens on one unix
+    socket (mode 0700 folder) and tells two protocols apart by the first byte of
+    a connection: length-prefixed gob frames for interactive clients, and
+    newline-delimited JSON verbs (about 260, typed, with error codes and hints)
+    for the CLI, agents, plugins and MCP. Limits: 1024 connections, 896 for
+    pane programs together, 64 per pane. Session state is versioned; a client's
+    push is merged by version. It can run as a systemd, launchd or Task
+    Scheduler service, and it upgrades in place: the old process hands its PTY
+    file descriptors to the new binary (handoff_*), so programs keep running.
+  runs: >
+    One process per daemon name. One goroutine per connection, one reader
+    goroutine per PTY, timers for agent settle and transfers. It idles with no
+    wakeups when nothing changes.
+  dataflow: >
+    In: verb lines and binary frames on the socket, PTY output, file events,
+    links from other machines. Out: pane byte streams with stream positions,
+    state sync to clients, verb results, hook commands, notifications.
+  paths:
+    - internal/session/
+    - cmd/tuios-server/
+    - internal/service/
+    - internal/sockpath/
+    - internal/serverscope/
+    - internal/panescope/
+    - internal/stopevent/
+    - internal/procinfo/
+    - internal/pidwait/
+    - internal/memtrim/
+    - internal/childproc/
+    - internal/logingroups/
+    - internal/winacl/
+    - internal/restartplan/
+    - internal/app/upgrade_*
+    - internal/app/daemon_restart*
+    - cmd/tuios/daemon_*
+  key_files:
+    - {path: internal/session/daemon.go, sym: Daemon, why: "The daemon's state: sessions, connections, wake latches."}
+    - {path: internal/session/verb_protocol.go, sym: Daemon.dispatchVerbLine, why: "Every JSON verb goes through here: parse, admit (grants, scope), run, answer."}
+    - {path: internal/session/verb_protocol.go, sym: verbRegistry, why: "The table of verbs with their params, scope and handler."}
+    - {path: internal/session/handoff.go, why: "The live upgrade: the old daemon hands its panes to the new binary."}
+  docs:
+    - https://tuios.dev/docs/sessions
+    - https://tuios.dev/docs/daemon-restart
+    - https://tuios.dev/docs/control-protocol
+
+- id: client
+  name: Client and window manager
+  group: core
+  since: v0.0.5
+  plain: >
+    The client is what you see: the window manager that draws panes,
+    workspaces and bars in your terminal. It attaches to a session in the
+    daemon and shows it. Several clients can show one session at once.
+  tech: >
+    internal/app holds app.OS, the Bubble Tea v2 model (Model-View-Update): one
+    goroutine runs Update and View, and network callbacks reach it only through
+    channels (StateSyncChan, ClientEventChan) so the window list is never
+    shared. Each window keeps its own copy of the pane's emulator, filled from a
+    daemon snapshot and then from the stream at the snapshot's position.
+    internal/daemonclient is the wire side: the verb client, the pane stream
+    and the frame codec. The same app.OS runs in tuios, tuios ssh (one per
+    connection, internal/served), tuios-web and the GUI bridge. pkg/tuios
+    exposes it as an embeddable Bubble Tea model.
+  runs: >
+    One process per terminal. The Bubble Tea loop, one reader goroutine for the
+    socket, and tick commands only while something animates.
+  dataflow: >
+    In: keys and mouse from the terminal, pane bytes and state from the daemon.
+    Out: MsgInput frames, state pushes, verbs, and the composed frame to the
+    terminal.
+  paths:
+    - internal/app/
+    - internal/daemonclient/
+    - internal/localclient/
+    - internal/served/
+    - internal/crashexit/
+    - internal/procsetup/
+    - internal/session/tuiclient*
+    - internal/session/client*
+    - pkg/tuios/
+  key_files:
+    - {path: internal/app/os.go, sym: OS, why: "The whole client state: windows, workspaces, modes, overlays."}
+    - {path: internal/app/update.go, why: "Update: every message the client handles."}
+    - {path: internal/session/tuiclient.go, why: "The client side of attach: snapshot, subscribe, input."}
+    - {path: internal/daemonclient/, why: "The verb client and the pane stream that apps share."}
+  docs:
+    - https://tuios.dev/docs/architecture
+    - https://tuios.dev/docs/sessions
+
+- id: pty
+  name: PTY and processes
+  group: core
+  since: v0.0.5
+  plain: >
+    A PTY is a fake terminal that a shell runs in. tuios makes one for each
+    pane, starts your shell in it, and reads everything the shell prints.
+  tech: >
+    internal/ptyspawn is the one door for every PTY-backed process (Unix PTYs
+    and Windows ConPTY through charmbracelet/x/xpty), with the environment from
+    internal/guestenv (TUIOS_SESSION, TUIOS_PANE_ID, a pane token) and OSC 133
+    shell integration for bash and zsh injected without editing a dotfile
+    (internal/shellinteg). Each PTY keeps a 64 KB ring of its output and a
+    monotonic byte counter (outputSeq); a subscriber names the position it has,
+    and the ring replays from there. Under systemd each pane can get its own
+    transient scope unit, so a pane's processes outlive a daemon restart.
+  runs: >
+    In the daemon: one reader goroutine per PTY, plus a waiter for the child.
+    In a standalone tuios the client owns the PTYs itself.
+  dataflow: >
+    In: input bytes from a client (MsgInput) or a verb (send-keys). Out: output
+    bytes to the daemon's emulator, the ring and every subscribed client.
+  paths:
+    - internal/ptyspawn/
+    - internal/terminal/
+    - internal/guestenv/
+    - internal/shellinteg/
+    - internal/winjob/
+    - internal/winpath/
+    - internal/session/pty_*
+    - internal/session/exit_signal*
+    - internal/session/pane_kill*
+    - internal/session/wait_pid*
+    - internal/session/pane_foreground*
+    - internal/session/pane_cwd*
+    - internal/session/keep_open*
+    - internal/app/pty_frames*
+    - internal/app/window_exit*
+  key_files:
+    - {path: internal/ptyspawn/, why: "Starts every PTY process, on every platform."}
+    - {path: internal/terminal/window.go, sym: Window, why: "A pane: its PTY or daemon stream, its emulator, its caches."}
+    - {path: internal/session/session.go, why: "The daemon side of a pane: PTY, ring, subscribers."}
+  docs:
+    - https://tuios.dev/docs/architecture
+
+- id: vt
+  name: Terminal emulator (VT)
+  group: core
+  since: v0.0.5
+  libs: [tuios.dev/vt]
+  plain: >
+    Programs print text mixed with hidden control codes for colour, cursor
+    moves and pictures. The emulator reads those codes and keeps a grid of
+    cells, the way a real terminal does, so tuios knows what each pane shows.
+  tech: >
+    tuios.dev/vt is a pure Go emulator: a state-machine parser, screen and
+    alternate screen, scrollback (10,000 lines by default), the kitty keyboard
+    protocol, modes 2026/2027/2031, OSC 4/10/11/52/133, kitty graphics with
+    Unicode placeholders, and sixel decoded into marker cells that scroll with
+    the text. A build with -tags ghostty swaps in libghostty-vt behind the same
+    vt.Terminal interface. vt/snapshot serializes the whole state (grid, modes,
+    pen, charset, title stack, up to 1000 scrollback rows) so a client can be
+    brought to the daemon's picture. In a daemon session the bytes are parsed
+    twice: once by the daemon (which answers the program's queries) and once by
+    each client (whose replies are dropped).
+  runs: >
+    Inside the daemon (one emulator per pane) and inside each client (one per
+    window). Parsing runs on the PTY reader goroutine.
+  dataflow: >
+    In: raw PTY bytes. Out: cells, cursor, modes, replies to queries, image
+    placements, OSC events (title, cwd, program status, agent marks).
+  paths:
+    - vt/
+    - internal/scrollclear/
+    - internal/kittyshm/
+    - internal/invisible/
+    - internal/session/pane_vt*
+    - internal/session/emulator_release*
+    - internal/session/terminal_state*
+    - internal/session/resolve_sgr*
+    - internal/session/report_colors*
+    - internal/session/kitty_query*
+    - internal/session/kitty_frames*
+    - internal/session/kitty_medium*
+    - internal/session/kitty_replay*
+    - internal/app/emulator_release*
+    - internal/app/reflow_remap*
+    - cmd/tuios/emulator_library*
+  key_files:
+    - {path: vt/emulator.go, why: "The emulator: parser hooks, screens, scrollback."}
+    - {path: vt/csi_sgr.go, sym: readStyleWithTheme, why: "Every SGR colour goes through one function, themed or not."}
+    - {path: vt/snapshot/capture.go, why: "Serializes an emulator for attach and for restart."}
+  docs:
+    - https://tuios.dev/docs/libraries/vt
+    - https://tuios.dev/docs/images-without-graphics
+
+- id: render
+  name: Renderer and compositor
+  group: core
+  since: v0.0.5
+  plain: >
+    The renderer turns panes, borders, bars and pop-ups into one picture of
+    characters. Then it sends only the cells that changed to your terminal, so
+    typing stays fast and an idle screen costs nothing.
+  tech: >
+    View culls off-screen windows, reuses each window's cached layer when its
+    content did not change, stacks layers by z-index and composes cells on a
+    canvas (internal/app/render*.go, compose.go). internal/termio writes the
+    diff of the composed cells to the terminal with the cursor and modes.
+    Renders are scheduled by state changes, not a timer, capped by
+    appearance.max_fps (auto reads the display refresh rate). Images: kitty
+    placements are re-placed and cropped around windows on top
+    (kitty_occlusion), sixel is re-encoded per visible rectangle, and a host
+    with neither gets block-glyph mosaics. Style cache and object pools cut
+    allocations.
+  runs: >
+    In the client's Bubble Tea loop. Large image crops encode on their own
+    goroutine.
+  dataflow: >
+    In: window emulators, layout, overlays, theme. Out: ANSI bytes to the
+    terminal (or the composed frame to an SSH client or a browser).
+  paths:
+    - internal/app/render*
+    - internal/app/os_render*
+    - internal/app/frame_*
+    - internal/app/post_render*
+    - internal/app/stylecache*
+    - internal/app/compose*
+    - internal/app/kitty_*
+    - internal/app/sixel_*
+    - internal/app/cell_bound*
+    - internal/app/background*
+    - internal/app/border_*
+    - internal/app/effects*
+    - internal/app/animations*
+    - internal/app/motion*
+    - internal/app/scrim*
+    - internal/app/shimmer*
+    - internal/app/shake*
+    - internal/app/celebrate*
+    - internal/app/calm*
+    - internal/app/dim_unfocused*
+    - internal/app/text_sizing*
+    - internal/app/linewidth*
+    - internal/app/color_nil*
+    - internal/app/cursor*
+    - internal/app/tick_*
+    - internal/app/settle_probe*
+    - internal/app/screensaver*
+    - internal/app/saver_frames*
+    - internal/app/overlay_*
+    - internal/app/tooltip*
+    - internal/app/screenshot*
+    - internal/app/screen_recording*
+    - internal/app/capabilities*
+    - internal/app/probe_tty*
+    - internal/app/pane_cells*
+    - internal/app/pane_view*
+    - internal/termio/
+    - internal/overlay/
+    - internal/ui/
+    - internal/pool/
+    - internal/chromekit/
+    - internal/sessionrender/
+    - internal/refreshrate/
+    - internal/capture/
+    - internal/session/render*
+    - internal/session/screenshot*
+    - internal/session/frame_budget*
+    - internal/session/graphics_backpressure*
+    - internal/session/client_graphics*
+  key_files:
+    - {path: internal/app/render.go, why: "View: culling, layers, composition."}
+    - {path: internal/termio/, why: "Writes the cell diff, modes and cursor to the terminal."}
+    - {path: internal/app/kitty_occlusion.go, why: "Crops an image to what windows on top leave clear."}
+    - {path: internal/app/stylecache.go, why: "The style cache that cuts per-frame allocations."}
+  docs:
+    - https://tuios.dev/docs/architecture
+    - https://tuios.dev/blog/a-fifth-of-every-frame-went-to-changing-nothing
+
+- id: appearance
+  name: Themes and appearance
+  group: surface
+  since: v0.2.1
+  plain: >
+    Themes set the colours of tuios and of the programs in its panes. You can
+    pick from hundreds of themes, make your own, or follow your desktop's theme
+    as it changes.
+  tech: >
+    internal/theme maps a theme onto the 16 ANSI slots, the default fg/bg and
+    the cursor, and derives chrome roles (accent, borders, dims) checked for
+    contrast (internal/chromekit). SGR 30-37/90-97 and indexed 0-15 resolve
+    through the theme; 16-255 and truecolor pass through. Cell backgrounds stay
+    nil so the host shows through, and the optional surface backgrounds are
+    painted in the compositor only on nil cells. Live switching walks every
+    window's emulator (SetThemeColors). tuios.dev/swatch reads desktop themes
+    (Omarchy, kitty, ghostty, alacritty, wezterm configs).
+  runs: "In the client, and in the daemon for OSC 10/11/4 answers."
+  dataflow: "In: config, theme files, plugin themes, desktop theme events. Out: palettes to emulators and the compositor."
+  libs: [tuios.dev/swatch]
+  paths:
+    - internal/theme/
+    - internal/lookshare/
+    - internal/app/theme_*
+    - internal/app/accent_*
+    - internal/app/look_*
+    - internal/app/omarchy_follow*
+    - internal/app/glyph_picker*
+    - internal/app/effect_picker*
+    - internal/app/render_theme*
+    - internal/app/render_accent*
+    - internal/app/render_glyph*
+    - internal/app/render_effect*
+    - internal/app/border_gradient*
+    - internal/app/host_colors*
+    - internal/app/session_color*
+    - internal/config/look*
+    - internal/config/glyph*
+    - internal/session/verb_themes*
+    - internal/session/verb_glyphs*
+    - internal/session/theme_event*
+    - swatch/
+    - cmd/tuios/glyph_commands*
+    - cmd/tuios/theme*
+  key_files:
+    - {path: internal/theme/theme.go, why: "Themes and their palettes."}
+    - {path: internal/terminal/window_theme.go, why: "Gives a window's emulator the theme colours."}
+    - {path: internal/app/background.go, why: "Paints surface backgrounds on cells that have none."}
+  docs:
+    - https://tuios.dev/docs/themes
+    - https://tuios.dev/docs/omarchy
+    - https://tuios.dev/docs/libraries/swatch
+
+- id: layout
+  name: Layout, tiling and workspaces
+  group: surface
+  since: v0.0.5
+  plain: >
+    Layout decides where each pane goes. Panes can float like windows, or tile
+    so they share the screen with no gaps. You have nine workspaces, each with
+    its own panes.
+  tech: >
+    internal/layout holds the tiling: a BSP tree with an automatic spiral
+    (alternating vertical and horizontal splits), master layouts, scrolling
+    columns, grids and snap positions; layout changes animate. Workspaces 1-9
+    keep their own windows and focus memory. The daemon also knows the layout
+    (layout_tree, arrange_*) so verbs like split-window and arrange work with
+    no client attached. Layout templates save a workspace's panes, places,
+    folders and commands as JSON.
+  runs: "In the client; in the daemon for verbs that change the layout."
+  dataflow: "In: actions and verbs (split, swap, resize, snap). Out: window rectangles for the renderer and state for the daemon."
+  paths:
+    - internal/layout/
+    - internal/layouttmpl/
+    - internal/app/tiling*
+    - internal/app/master_layout*
+    - internal/app/layout_*
+    - internal/app/workspace*
+    - internal/app/zoom_canvas*
+    - internal/app/scroll_columns*
+    - internal/app/scroll_anchor*
+    - internal/app/strip_*
+    - internal/app/separator_gap*
+    - internal/app/resize_deferral*
+    - internal/app/stack*
+    - internal/app/window_drag*
+    - internal/app/window_buttons*
+    - internal/app/pane_geometry*
+    - internal/app/os_layout*
+    - internal/app/os_geometry*
+    - internal/app/os_minimize*
+    - internal/app/pip*
+    - internal/app/close_workspace*
+    - internal/app/new_pane*
+    - internal/session/layout_*
+    - internal/session/arrange_*
+    - internal/session/master_layout*
+    - internal/session/workspace_renumber*
+    - internal/session/window_move*
+    - internal/session/window_size*
+    - internal/session/empty_workspace*
+    - internal/session/scroll_columns*
+    - internal/session/verb_layout*
+    - internal/session/verb_arrange*
+    - internal/session/verb_space*
+    - internal/session/verb_pip*
+    - internal/config/pip*
+    - internal/input/layout_*
+    - internal/input/border_resize*
+    - cmd/tuios/layout_commands*
+  key_files:
+    - {path: internal/layout/bsp.go, why: "The BSP tree: split, remove, rotate, spiral."}
+    - {path: internal/layout/tiling.go, why: "Grid, tiling and snap rectangles."}
+    - {path: internal/app/workspace.go, why: "Workspace switch, move, focus memory."}
+  docs:
+    - https://tuios.dev/docs/layout-modes
+    - https://tuios.dev/docs/bsp-tiling
+
+- id: input
+  name: Input, modes and keymaps
+  group: surface
+  since: v0.0.5
+  plain: >
+    Input decides what a key press does. In terminal mode keys go to the
+    program in the pane. After the leader key (ctrl+b) or in window mode, keys
+    run tuios actions, such as split, move or zoom.
+  tech: >
+    internal/input routes every key and mouse event by mode: terminal mode,
+    window mode, the prefix tree (ctrl+b then a key, with menus and repeat),
+    copy mode and the views (Inbox, sidebar, review). Actions are declared once
+    in config.actionTable (name, description, run scope, aliases, GUI and mobile
+    flags), and handler tables bind functions to them; a test fails on an
+    action with no handler. KeybindRegistry builds the key maps per scope from
+    config.toml, normalizes key names and reports conflicts. Keys reach a PTY
+    in the encoding the program asked for: kitty keyboard protocol (CSI u),
+    modifyOtherKeys or legacy (internal/keyenc).
+  runs: "In the client's Update loop."
+  dataflow: "In: tea.KeyPressMsg and mouse messages. Out: actions on app.OS, or encoded bytes to the pane."
+  paths:
+    - internal/input/
+    - internal/keyenc/
+    - internal/listnav/
+    - pkg/applist/
+    - pkg/fuzzy/
+    - internal/config/keybind*
+    - internal/config/registry*
+    - internal/config/keynormalizer*
+    - internal/config/key_*
+    - internal/config/actions*
+    - internal/config/action_aliases*
+    - internal/config/command_keys*
+    - internal/config/menus*
+    - internal/config/prefix_repeat*
+    - internal/config/lists_keymap*
+    - internal/config/os_reserved*
+    - internal/config/mac_input_source*
+    - internal/config/launcher*
+    - internal/config/preset*
+    - internal/config/presets/
+    - internal/app/pointer*
+    - internal/app/key_modes*
+    - internal/app/keyboard_*
+    - internal/app/command_palette*
+    - internal/app/command_keys*
+    - internal/app/command_line*
+    - internal/app/prefix_*
+    - internal/app/mode*
+    - internal/app/mouse_options*
+    - internal/app/wheel_axis*
+    - internal/app/mac_option*
+    - internal/app/lock_mode*
+    - internal/app/nest_mode*
+    - internal/app/contextmenu*
+    - internal/app/menu_state*
+    - internal/app/launcher*
+    - internal/app/run_anything*
+    - internal/app/goto_*
+    - internal/app/navigator*
+    - internal/app/list_*
+    - internal/app/live_picker*
+    - internal/app/user_action*
+    - internal/app/nvim_navigation*
+    - internal/app/showkeys*
+    - internal/app/keybind_*
+    - internal/app/window_mode*
+    - internal/app/focus_only*
+    - internal/app/dropdown*
+    - internal/app/help*
+    - internal/app/pane_keys*
+    - internal/app/pane_labels*
+    - internal/session/sendkeys*
+    - internal/session/type_at*
+    - internal/session/focus_report*
+    - cmd/tuios/keybinds_*
+    - cmd/tuios/actions_command*
+  key_files:
+    - {path: internal/input/keyboard.go, why: "The entry for every key: routes by mode."}
+    - {path: internal/input/actions.go, sym: ActionDispatcher, why: "Runs actions by name."}
+    - {path: internal/config/actions.go, sym: actionTable, why: "The one declaration of every action."}
+    - {path: internal/config/registry.go, sym: KeybindRegistry, why: "Builds the key maps from config."}
+  docs:
+    - https://tuios.dev/docs/keybindings
+    - https://tuios.dev/docs/default-keys
+
+- id: copy
+  name: Copy mode, hints and clipboard
+  group: surface
+  since: v0.0.9
+  plain: >
+    Copy mode lets you move through a pane's text with Vim keys, select it and
+    copy it. Hints put short labels on links, paths and hashes, so you copy one
+    with two keys.
+  tech: >
+    Copy mode runs over the window's emulator and scrollback with about fifty
+    Vim motions, search, visual line and block modes, marks, counts and a pipe
+    to a command. Hints (internal/hints) scan the visible screen for URLs,
+    paths, hashes and addresses with labelled matches. Copies go to the system
+    clipboard locally or through OSC 52, and to paste buffers kept newest first
+    (internal/pastebuf, after tmux). Multi copy yanks one selection from each
+    pane of a multifocus set. The scrollback browser splits history into
+    command-and-output blocks from OSC 133 marks.
+  runs: "In the client."
+  dataflow: "In: keys in copy mode, the emulator grid. Out: clipboard writes (local or OSC 52), paste buffers, pane input for a paste."
+  paths:
+    - internal/hints/
+    - internal/pastebuf/
+    - internal/multicopy/
+    - internal/scrollback/
+    - internal/input/copymode_*
+    - internal/input/selection*
+    - internal/input/scrollback_browser*
+    - internal/input/hints_input*
+    - internal/input/paste_text*
+    - internal/input/buffer_chooser*
+    - internal/input/mouse_select*
+    - internal/app/copy*
+    - internal/app/clipboard_*
+    - internal/app/hints*
+    - internal/app/multicopy*
+    - internal/app/paste_*
+    - internal/app/scrollback_copy*
+    - internal/app/os_selection*
+    - internal/app/os_scrolling*
+    - internal/app/image_paste*
+    - internal/app/link_*
+    - internal/app/path_links*
+    - internal/app/last_output*
+    - internal/app/clear_scrollback*
+    - internal/app/time_marks*
+    - internal/config/copy*
+    - internal/config/links*
+    - internal/config/paste_buffers*
+    - internal/session/paste_*
+    - internal/session/verb_buffers*
+    - internal/session/clear_history*
+    - internal/session/scrollback*
+    - internal/session/capture_*
+    - internal/session/verb_lines*
+    - internal/session/verb_find*
+    - internal/session/time_marks*
+    - internal/timemarks/
+    - cmd/tuios/buffer_commands*
+  key_files:
+    - {path: internal/input/copymode_motions.go, why: "The Vim motions of copy mode."}
+    - {path: internal/hints/, why: "Finds what a person may want to copy on the screen."}
+    - {path: internal/pastebuf/, why: "Paste buffers, newest first."}
+  docs:
+    - https://tuios.dev/docs/keybindings/copy-mode
+    - https://tuios.dev/docs/hints
+    - https://tuios.dev/docs/paste-buffers
+
+- id: config
+  name: Config and settings
+  group: surface
+  since: v0.0.23
+  plain: >
+    All settings live in one file, config.toml. You can edit the file, use the
+    settings page inside tuios, or set one option from the command line. tuios
+    applies most changes at once.
+  tech: >
+    internal/config reads config.toml (go-toml v2) with includes, migrations of
+    old keys, per-OS defaults and an option registry of about 400 typed options
+    (type, default, range, accepted values, description) that drives set-config,
+    list-options, the settings page, the generated docs and validation. The file
+    is watched; a change applies live to the client and, through apply-config,
+    to the daemon. A path that does not exist is refused, never silently
+    recorded.
+  runs: "In every process that reads config; the client watches the file."
+  dataflow: "In: config.toml and included files, set-config. Out: UserConfig to every part, apply-config to the daemon."
+  paths:
+    - internal/config/
+    - internal/explore/
+    - internal/envvars/
+    - internal/app/settings*
+    - internal/app/config_watch*
+    - internal/app/program_options*
+    - internal/session/option_*
+    - internal/session/verb_options*
+    - internal/session/daemon_user*
+    - cmd/tuios/config_*
+  key_files:
+    - {path: internal/config/options.go, why: "The option registry: every settable path."}
+    - {path: internal/config/userconfig.go, why: "Parses config.toml into UserConfig."}
+    - {path: internal/app/settings.go, why: "The settings page."}
+  docs:
+    - https://tuios.dev/docs/configuration
+    - https://tuios.dev/docs/option-reference
+
+- id: cli
+  name: Command line
+  group: surface
+  since: v0.0.23
+  plain: >
+    The tuios command does more than open the window manager. Over 300
+    commands let you, a script or an agent drive tuios: open panes, type into
+    them, read them, start agents and more.
+  tech: >
+    cmd/tuios is a cobra tree (newRootCommand) styled by internal/fang. Almost
+    every command is a thin client of one or more JSON verbs, so the CLI, MCP
+    and plugins share one surface. tuios help --json prints the tree for tools;
+    docs tests fail when a command or flag is missing from the CLI reference.
+    The binary also answers as tmux or herdr when run under that name.
+  runs: "A short-lived process per command."
+  dataflow: "In: argv and flags. Out: verb requests on the socket, results as text or --json."
+  paths:
+    - cmd/tuios/
+    - internal/fang/
+    - internal/cliflags/
+  key_files:
+    - {path: cmd/tuios/root.go, why: "The root command and its flags."}
+    - {path: cmd/tuios/root_commands.go, why: "Where the subcommands join the tree."}
+  docs:
+    - https://tuios.dev/docs/cli-reference
+    - https://tuios.dev/docs/commands
+
+- id: sessions
+  name: Sessions and persistence
+  group: core
+  since: v0.5.0
+  plain: >
+    A session is a set of workspaces and panes with a name. You can leave a
+    session and come back later, from this terminal or another. After a reboot
+    tuios can bring the layout and the programs back.
+  tech: >
+    Sessions live in the daemon. Attach rehydrates each pane from a snapshot of
+    the daemon's emulator plus the stream from the snapshot's position, so no
+    byte is painted twice (REHYDRATION.md states the invariant). Resurrection
+    saves layouts, folders and commands to disk and restores them after the
+    daemon stops; scrollback can be persisted too. Programs that speak the
+    Program Resume Protocol (OSC 7577, tuios.dev/progresume) say how to bring
+    themselves back. The scratch terminal, stashes, return notes and the
+    session tree (sidebar, picker, palette) build on this.
+  runs: "In the daemon; the client renders the pickers."
+  dataflow: "In: attach, detach, new-session, rename. Out: snapshots, state sync, the resurrection file."
+  libs: [tuios.dev/progresume]
+  paths:
+    - internal/sessiontree/
+    - internal/session/session*
+    - internal/session/resurrection*
+    - internal/session/daemon_resurrect*
+    - internal/session/scrollback_persist*
+    - internal/session/program_resume*
+    - internal/session/restore_notice*
+    - internal/session/stash*
+    - internal/session/verb_stash*
+    - internal/session/scratch_workspace*
+    - internal/session/verb_session*
+    - internal/session/verb_switch*
+    - internal/session/state_*
+    - internal/session/headless_*
+    - internal/session/detach_client*
+    - internal/session/manager*
+    - internal/app/session*
+    - internal/app/scratch*
+    - internal/app/state_sync*
+    - internal/config/scratch*
+    - internal/config/save*
+    - progresume/
+    - cmd/tuios/session*
+  key_files:
+    - {path: vt/snapshot/capture.go, why: "What a snapshot holds."}
+    - {path: internal/session/resurrection.go, why: "Saves and restores sessions across daemon restarts."}
+    - {path: internal/sessiontree/, why: "The one model behind the sidebar, the picker and the palette."}
+  docs:
+    - https://tuios.dev/docs/sessions
+
+- id: sidebar
+  name: Rail, dock and files
+  group: surface
+  since: v0.0.5
+  plain: >
+    The rail is the column at the side that lists sessions, panes and agents.
+    The dock is the bar with your workspaces and status. The files view and
+    quick look let you browse and preview files without leaving tuios.
+  tech: >
+    The rail (sidebar) is built from sessiontree rows plus sections (agents,
+    worktrees, git state, hosts, projects, custom components); it caches rows
+    and redraws only on change. Dock and rail custom components run commands on
+    refresh rules in internal/dockengine and send updates to the model. The
+    files view lists folders (dirwatch), does make, rename, trash, copy and
+    move (internal/fileops, freedesktop trash), and previews in quick look:
+    text, Markdown, images, diffs and previewer commands.
+  runs: "In the client; dockengine runs its commands on timers only while shown."
+  dataflow: "In: session state, agent state, git, file events. Out: rows, actions on panes and files."
+  paths:
+    - internal/dockengine/
+    - internal/gitstate/
+    - internal/fileops/
+    - internal/filetrash/
+    - internal/dirwatch/
+    - internal/openedcopy/
+    - internal/previewspec/
+    - internal/app/sidebar*
+    - internal/app/rail_*
+    - internal/app/render_sidebar*
+    - internal/app/render_dock*
+    - internal/app/render_file*
+    - internal/app/render_path*
+    - internal/app/dock_*
+    - internal/app/files_view*
+    - internal/app/file_*
+    - internal/app/path_picker*
+    - internal/app/quicklook*
+    - internal/app/os_notify*
+    - internal/app/notif*
+    - internal/app/notify*
+    - internal/app/program_status*
+    - internal/app/ports_picker*
+    - internal/app/render_ports*
+    - internal/input/sidebar*
+    - internal/input/files_view*
+    - internal/input/file_prompt*
+    - internal/input/dock_editor*
+    - internal/input/path_picker*
+    - internal/config/sidebar*
+    - internal/config/dock*
+    - internal/config/quicklook*
+    - internal/config/files_*
+    - internal/config/path_picker*
+    - internal/session/sidebar*
+    - internal/session/verb_rail*
+    - internal/session/verb_dock*
+    - internal/session/verb_preview*
+    - internal/session/program_status*
+    - internal/session/verb_ports*
+    - internal/session/ports_*
+    - progstatus/
+    - cmd/tuios/dock_*
+    - cmd/tuios/bar_status*
+  libs: [tuios.dev/progstatus]
+  key_files:
+    - {path: internal/app/render_sidebar.go, sym: OS.renderSidebar, why: "Draws the rail."}
+    - {path: internal/dockengine/, why: "Runs custom dock and rail components."}
+    - {path: internal/app/quicklook.go, why: "Quick look: a preview of a file or a pane."}
+  docs:
+    - https://tuios.dev/docs/session-rail
+    - https://tuios.dev/docs/files-view
+    - https://tuios.dev/docs/configuration/dock-and-rail
+
+- id: agents
+  name: Agents
+  group: agents
+  since: v0.8.0
+  plain: >
+    tuios knows when a pane runs a coding agent, such as Claude Code or Codex.
+    It shows whether each agent works, waits for you or is done, and puts every
+    question in one Inbox. Agents can also mail each other and ask you things.
+  tech: >
+    Detection: tuios.dev/harness reads one TOML manifest per agent CLI (26
+    bundled) to recognise the process and read its state from hooks, the title,
+    the screen or OSC marks. Reported states (working, needs_input, idle, done,
+    errored) carry their source; hooks installed by tuios integration win over
+    screen reading. The daemon keeps mail per pane (fenced as data when read),
+    ask-human questions with a human nonce so only a person answers, approvals
+    with risk marks (internal/risk), task boards, fan (one prompt to several
+    agents, each in a git worktree), delegate, checkpoints, review of an
+    agent's diff, and transcripts read from each harness's own files. The
+    cockpit (ctrl+b i) is the Inbox, the agents view and the board in one.
+    Pane grants limit what a pane may ask of the daemon. tuios mcp serves the
+    same verbs as MCP tools.
+  runs: "In the daemon (state, mail, settle timers, transcript watchers) and the client (the cockpit views)."
+  dataflow: "In: hook events, OSC marks, screen reads, transcripts, verbs from agents. Out: states, Inbox items, notifications, mail, answers typed into panes."
+  libs: [tuios.dev/harness, tuios.dev/acp]
+  paths:
+    - internal/agenthook/
+    - internal/agentproto/
+    - internal/agentseen/
+    - internal/agentstate/
+    - internal/integration/
+    - internal/harness/
+    - internal/transcript/
+    - internal/transcriptview/
+    - internal/composer/
+    - internal/review/
+    - internal/risk/
+    - internal/worktree/
+    - internal/askpass/
+    - internal/mcp/
+    - internal/sound/
+    - internal/pushnotify/
+    - internal/ghpr/
+    - internal/diffview/
+    - internal/markdown/
+    - internal/mermaid/
+    - internal/linediff/
+    - harness/
+    - acp/
+    - skills/
+    - internal/session/agent*
+    - internal/session/ask*
+    - internal/session/approval*
+    - internal/session/attention*
+    - internal/session/mail_*
+    - internal/session/held_mail*
+    - internal/session/verb_agent*
+    - internal/session/verb_ask*
+    - internal/session/verb_fan*
+    - internal/session/verb_delegate*
+    - internal/session/fan_*
+    - internal/session/task*
+    - internal/session/verb_task*
+    - internal/session/review_*
+    - internal/session/verb_review*
+    - internal/session/conversations*
+    - internal/session/transcript_*
+    - internal/session/checkpoints*
+    - internal/session/verb_checkpoint*
+    - internal/session/worktree*
+    - internal/session/verb_worktree*
+    - internal/session/child_*
+    - internal/session/reply_*
+    - internal/session/artifacts*
+    - internal/session/prompt*
+    - internal/session/human_*
+    - internal/session/delivery_hold*
+    - internal/session/holds*
+    - internal/session/verb_queue*
+    - internal/session/queue_*
+    - internal/session/turn_starts*
+    - internal/session/verb_mailbox*
+    - internal/session/verb_attention*
+    - internal/session/verb_approval*
+    - internal/session/verb_ship*
+    - internal/session/verb_receipts*
+    - internal/session/verb_respond*
+    - internal/session/verb_start*
+    - internal/session/verb_note*
+    - internal/session/pane_grants*
+    - internal/session/grants_*
+    - internal/session/mail_wake*
+    - internal/session/askpass*
+    - internal/session/pr_poll*
+    - internal/session/daemon_notify*
+    - internal/session/verb_push*
+    - internal/session/verb_bundle*
+    - internal/session/verb_repo*
+    - internal/session/own_tree*
+    - internal/app/agent*
+    - internal/app/cockpit*
+    - internal/app/inbox*
+    - internal/app/render_cockpit*
+    - internal/app/render_inbox*
+    - internal/app/render_agent*
+    - internal/app/render_task*
+    - internal/app/render_review*
+    - internal/app/render_worktree*
+    - internal/app/review*
+    - internal/app/subagents*
+    - internal/app/thread_*
+    - internal/app/task_capture*
+    - internal/app/worktree_*
+    - internal/app/message_view*
+    - internal/app/draft_*
+    - internal/app/composer_*
+    - internal/app/askpass_dialog*
+    - internal/app/integration_confirm*
+    - internal/app/notification_*
+    - internal/input/inbox*
+    - internal/input/cockpit*
+    - internal/input/review*
+    - internal/input/agent_mail*
+    - internal/input/worktree_prompt*
+    - internal/config/agent*
+    - internal/config/mail_alerts*
+    - internal/config/review*
+    - internal/config/notify*
+    - internal/config/pane_grants*
+    - cmd/tuios/agent_*
+    - cmd/tuios/ask_human*
+    - cmd/tuios/start_agent*
+    - cmd/tuios/fan_compare*
+    - cmd/tuios/delegate*
+    - cmd/tuios/task_*
+  key_files:
+    - {path: internal/session/agent_state.go, why: "The state of each agent pane and where it came from."}
+    - {path: internal/session/ask_human.go, why: "Questions to the person, answered with a human nonce."}
+    - {path: internal/integration/, why: "Installs the hooks that make each harness report its state."}
+    - {path: internal/app/cockpit.go, why: "The cockpit: Inbox, agents view and board."}
+  docs:
+    - https://tuios.dev/docs/agents
+    - https://tuios.dev/docs/agent-inbox
+    - https://tuios.dev/docs/agent-messaging
+    - https://tuios.dev/docs/task-boards
+
+- id: tml
+  name: TML surfaces
+  group: agents
+  since: v0.11.0
+  plain: >
+    TML is a small markup language for screens in the terminal. An agent or a
+    plugin writes a form, a table or a dashboard in TML, and tuios draws it in
+    a pane or a pop-up and sends back what you choose.
+  tech: >
+    tuios.dev/tml defines the language and its validator (components, rate
+    limits for hosts); tuios.dev/loom lays a document out and draws it into
+    terminal cells with roles mapped onto the tuios chrome palette
+    (internal/tmldraw). tuios tml show opens a surface through the daemon
+    (tml_surface), which routes events back to the program that waits.
+  runs: "In the client (drawing) and the daemon (surface routing)."
+  dataflow: "In: a TML document from a program, plugin or agent. Out: cells on screen, events and form values back to the sender."
+  libs: [tuios.dev/tml, tuios.dev/loom]
+  paths:
+    - tml/
+    - loom/
+    - internal/tmldraw/
+    - internal/app/tml*
+    - internal/app/learn_tml*
+    - internal/session/tml_*
+    - cmd/tuios/tml*
+  key_files:
+    - {path: internal/tmldraw/, why: "Draws a TML document the way an attached client does."}
+    - {path: internal/app/tml_host.go, why: "Hosts TML surfaces in the client."}
+  docs:
+    - https://tuios.dev/docs/libraries/tml
+    - https://tuios.dev/docs/libraries/loom
+    - https://tuios.dev/blog/an-agent-writes-markup-and-tuios-draws-it
+
+- id: plugins
+  name: Plugins, hooks and integrations
+  group: surface
+  since: v0.4.0
+  plain: >
+    Plugins add commands, panes, themes and previewers to tuios. Hooks run your
+    own shell commands when something happens. tuios can also act as tmux or
+    herdr for tools that expect them, and work with the Rex terminal.
+  tech: >
+    A plugin is a folder with tuios-plugin.toml; its processes run with the
+    person's rights after an approval that lists what they run, and grants
+    limit which verbs they may call with their plugin token. Hooks: thirteen
+    events, run on the side that owns the fact (the daemon for windows, focus
+    and agent state; the client for attach, resize and theme). Tapes (.tape)
+    script keys and waits; project tapes autorun only after a trust record of
+    their SHA-256. The tmux shim (internal/tmuxcompat) answers the tmux
+    commands Claude Code agent teams send; herdr compatibility answers herdr's
+    CLI and plugins. Rex integration speaks Rex's control protocol both ways.
+  runs: "Plugin processes are children of the daemon or panes; hooks run with sh -c."
+  dataflow: "In: manifests, events. Out: verbs from plugin programs, hook commands, tape keys."
+  paths:
+    - internal/hooks/
+    - internal/herdrplugin/
+    - internal/herdrcli/
+    - internal/tmuxcompat/
+    - internal/shimlink/
+    - internal/tape/
+    - internal/sketchplugin/
+    - internal/rexclient/
+    - plugins/
+    - internal/session/plugin_*
+    - internal/session/herdr_*
+    - internal/session/daemon_hooks*
+    - internal/session/verb_hooks*
+    - internal/session/rex_*
+    - internal/session/verb_rex*
+    - internal/app/plugin_*
+    - internal/app/hook_reload*
+    - internal/app/tape*
+    - internal/app/os_tape*
+    - internal/app/sidebar_rex*
+    - internal/config/plugins*
+    - internal/config/rex*
+    - cmd/tuios/plugins_*
+    - cmd/tuios/hooks_*
+    - cmd/tuios/herdr_*
+    - cmd/tuios/tmux_*
+    - cmd/tuios/rex_*
+    - cmd/tuios/tape*
+  key_files:
+    - {path: internal/hooks/, why: "Runs the hook commands."}
+    - {path: internal/tmuxcompat/, why: "Answers tmux commands with tuios verbs."}
+    - {path: internal/tape/, why: "Parses and runs .tape scripts."}
+  docs:
+    - https://tuios.dev/docs/plugins
+    - https://tuios.dev/docs/hooks
+    - https://tuios.dev/docs/tmux-shim
+    - https://tuios.dev/docs/rex
+
+- id: hosts
+  name: Hosts and remote panes
+  group: remote
+  since: v0.8.0
+  plain: >
+    tuios can reach your other machines. Add a machine once, and you can open
+    panes there, attach to its sessions and see its agents, all from your own
+    tuios. tuios ssh also lets other people attach to yours.
+  tech: >
+    internal/federation links this daemon to the daemons in the [hosts] table:
+    one ssh connection per link runs tuios stdio-proxy on the far side and
+    carries several multiplexed streams, with credit windows so a bulk copy
+    never fills the channel ahead of a keystroke. A window on another machine
+    (new-window --host) has its PTY there and its emulator here. tuios hosts
+    setup reads the machine over ssh, installs tuios, starts the daemon and
+    tests the link; hosts sync keeps versions together. Link policy says what a
+    far machine may do here. tuios ssh (Wish) serves one app.OS per
+    connection.
+  runs: "In the daemon: one link goroutine set per host. tuios ssh runs a server process."
+  dataflow: "In: frames from far daemons. Out: verbs, pane streams and bulk streams over ssh."
+  paths:
+    - internal/federation/
+    - internal/hostsetup/
+    - internal/hostsync/
+    - internal/server/
+    - internal/x11fwd/
+    - internal/fwdlist/
+    - internal/netutil/
+    - internal/session/host*
+    - internal/session/remote_*
+    - internal/session/link_*
+    - internal/session/ssh_*
+    - internal/session/nested_*
+    - internal/session/machine_load*
+    - internal/session/verb_host*
+    - internal/session/daemon_hosts*
+    - internal/session/kitty_link*
+    - internal/session/shared_server*
+    - internal/session/verb_port*
+    - internal/app/host_*
+    - internal/app/machine_*
+    - internal/app/this_machine*
+    - internal/app/ssh_*
+    - internal/app/remote_after*
+    - internal/app/path_remote*
+    - internal/app/render_host*
+    - internal/app/render_machine*
+    - internal/input/host_picker*
+    - internal/config/hosts*
+    - internal/config/machine*
+    - internal/config/hostterm*
+    - internal/config/files_remote*
+    - internal/config/link_policy*
+    - cmd/tuios/host_*
+    - cmd/tuios/remote_*
+    - cmd/tuios/forward*
+  key_files:
+    - {path: internal/federation/, why: "The link layer between daemons."}
+    - {path: internal/session/hosted_pane.go, why: "A pane whose process runs on another machine."}
+    - {path: internal/hostsetup/, why: "Adds a machine in one flow."}
+    - {path: internal/server/ssh.go, why: "tuios ssh."}
+  docs:
+    - https://tuios.dev/docs/remote-hosts
+    - https://tuios.dev/blog/a-pane-on-another-machine
+
+- id: trp
+  name: TRP (tuios://)
+  group: remote
+  plain: >
+    TRP is the network language of tuios, used in tuios:// links. It connects
+    your tuios to another machine directly, and it reconnects by itself after a
+    lost connection, even after a laptop sleeps for a night.
+  tech: >
+    tuios.dev/trp runs over QUIC on UDP, with TLS over TCP on the same port as
+    a fallback. Messages are defined in proto/tuios.proto and coded by trpgen,
+    a zero-allocation protobuf codec; a conformance suite checks the Go, Python
+    and TypeScript SDKs. The server proves an Ed25519 key that the client pins
+    (SHA256 of the public key); clients prove keys or agent tokens. A dropped
+    client resumes its attach with the pane output that came while it was
+    away; the server holds a session for 24 hours by default. Experimental and
+    off until tuios server --listen.
+  runs: "tuios server runs beside the daemon; clients run in tuios connect."
+  dataflow: "In: QUIC streams. Out: attach frames, verb calls and file copies to the daemon."
+  libs: [tuios.dev/trp]
+  paths:
+    - trp/
+    - internal/trpclient/
+    - internal/trpinfo/
+    - internal/trplink/
+    - internal/trpserver/
+    - internal/trptoken/
+    - internal/session/trp_*
+    - cmd/tuios/trp_*
+    - cmd/tuios/connect*
+  key_files:
+    - {path: internal/trpserver/, why: "Serves the daemon over TRP."}
+    - {path: internal/trpclient/, why: "Connects to a daemon over TRP."}
+  docs:
+    - https://tuios.dev/docs/trp
+    - https://tuios.dev/docs/libraries/trp
+
+- id: transfer
+  name: File transfer
+  group: remote
+  since: v0.9.3
+  plain: >
+    tuios cp copies files between your machines, like scp, but through tuios.
+    A copy keeps going after a lost link or a daemon restart, and you can drop
+    a file on a pane to send it there.
+  tech: >
+    A copy is a job in the daemon where it started (transfer.go); it reaches
+    another machine's disk through that machine's daemon with the file verbs.
+    Bytes ride bulk streams: 64 KiB frames in a second write lane that waits
+    for ordinary frames, under a credit window of twice the bytes of the
+    shortest round trip (256 KiB to 16 MiB). Each file goes through a part file
+    with sha256 checks and a rename; unfinished jobs are journaled and resume
+    after a restart. Writes from a link go through an os.Root at the home
+    folder with a deny list.
+  runs: "In the daemon; the transfers panel in the client."
+  dataflow: "In: tuios cp, drops, verbs. Out: bulk streams, files on disk, progress events."
+  paths:
+    - internal/session/transfer*
+    - internal/session/verb_files*
+    - internal/session/daemon_files*
+    - internal/session/drop_files*
+    - internal/session/folder_owner*
+    - internal/session/dnd_*
+    - internal/federation/bulk*
+    - internal/app/transfers*
+    - internal/app/file_drop*
+    - internal/app/drop_zone*
+    - internal/app/dnd*
+    - internal/input/transfers_input*
+    - cmd/tuios/cp_command*
+    - cmd/tuios/transfers_command*
+  key_files:
+    - {path: internal/session/transfer.go, why: "A copy job: parts, checks, journal."}
+    - {path: internal/federation/bulk.go, why: "Bulk streams with their own lane and credit window."}
+  docs:
+    - https://tuios.dev/docs/architecture
+
+- id: web
+  name: Web terminal and learn
+  group: apps
+  since: v0.4.0
+  plain: >
+    tuios-web shows tuios in a browser tab. The tour at tuios.dev/learn runs
+    tuios itself in your browser, with no server, to teach the keys.
+  tech: >
+    cmd/tuios-web serves one app.OS per connection (internal/served) over
+    WebSockets through the sip library, with passwords, auto TLS and Host
+    checks against DNS rebinding; the browser draws with xterm.js. The learn
+    build (cmd/tuios-wasm) compiles tuios to WebAssembly with an in-memory
+    terminal and a small fake shell (internal/webshell), and checks lessons
+    against events (internal/learn). tuios tutor runs the same tour in a real
+    terminal.
+  runs: "tuios-web is a server process; the wasm build runs in the page."
+  dataflow: "In: browser input over a WebSocket. Out: composed frames to xterm.js."
+  paths:
+    - cmd/tuios-web/
+    - cmd/tuios-wasm/
+    - internal/webshell/
+    - internal/learn/
+    - internal/tutor/
+    - internal/app/browser_client*
+    - internal/app/learn_*
+    - internal/app/capabilities_js*
+    - internal/session/daemon_js*
+    - internal/session/daemon_webpush*
+    - cmd/tuios/tutor*
+  key_files:
+    - {path: cmd/tuios-web/main.go, why: "The web server."}
+    - {path: internal/webshell/, why: "The terminal and shell of the browser build."}
+  docs:
+    - https://tuios.dev/docs/web
+    - https://tuios.dev/learn
+
+- id: guios
+  name: Desktop app (guios)
+  group: apps
+  plain: >
+    guios is the desktop app of tuios. It shows the same sessions and agents in
+    a native window, drawn on the GPU.
+  tech: >
+    cmd/guios is built on MyGo (a Go UI toolkit) as a client of the daemon. It
+    shares a UI model with the phone app (internal/appui) and a terminal view
+    that feeds each pane's stream into tuios.dev/vt (appui/termview).
+    tuios gui-bridge (internal/guibridge) runs a client with no screen and
+    hands the layout as JSON and pane bytes as binary frames to a separate
+    renderer. guios2 is a second shell on MyGo 1.0, started in December 2026.
+  runs: "A desktop process; a bridge process when the renderer is separate."
+  dataflow: "In: daemon state and pane streams. Out: verbs and input to the daemon."
+  paths:
+    - cmd/guios/
+    - cmd/guios2/
+    - internal/guios/
+    - internal/guibridge/
+    - internal/appui/
+    - internal/app/gui_*
+    - internal/app/launcher_gui*
+    - internal/config/gui_*
+    - cmd/tuios/gui_*
+  key_files:
+    - {path: internal/appui/, why: "The UI model guios and the phone app share."}
+    - {path: internal/guibridge/, why: "A screenless client for a separate renderer."}
+  docs:
+    - https://tuios.dev/docs/guios
+
+- id: mobile
+  name: Phone app
+  group: apps
+  since: v0.9.3
+  plain: >
+    The phone app shows your tuios sessions and agents on Android. You pair it
+    with your computer by a QR code, then answer your agents from the phone.
+  tech: >
+    cmd/tuios-mobile is its own Go module on the shared app core
+    (internal/appui). internal/dial holds the transports: the local socket, a
+    linked machine through this machine's daemon, and the tuios host link over
+    SSH with a key the phone holds. tuios pair shows a tuios://pair QR code;
+    internal/pairclient sends the phone's public key and checks the answer.
+  runs: "An Android app."
+  dataflow: "In: daemon state over the host link. Out: answers, keys and verbs."
+  paths:
+    - cmd/tuios-mobile/
+    - internal/dial/
+    - internal/pairclient/
+    - cmd/tuios/pair*
+  key_files:
+    - {path: internal/dial/, why: "How an app reaches a daemon."}
+    - {path: internal/pairclient/, why: "The phone's side of tuios pair."}
+  docs:
+    - https://tuios.dev/docs/phones
+
+- id: libraries
+  name: Libraries
+  group: libs
+  since: v0.10.0
+  plain: >
+    Parts of tuios are small libraries that anyone can use in their own Go
+    programs: diagrams, charts, screenshots, themes and code checks. Each one
+    has its own name under tuios.dev.
+  tech: >
+    Each library is its own Go module in the tuios repository with a vanity
+    path under tuios.dev and its own tags. sketch is a pure Go port of Mermaid
+    (about 30 diagram types) drawn as text, SVG or PNG; shot renders cell grids
+    to PNG, SVG, HTML or ANSI; plot draws charts as cells; nitpick holds
+    go/analysis checks used on tuios itself. vt, tml, loom, swatch, trp,
+    harness, acp, progstatus and progresume belong to the systems that use
+    them.
+  runs: "Inside the programs that import them."
+  dataflow: "Plain Go APIs."
+  libs: [tuios.dev/sketch, tuios.dev/shot, tuios.dev/plot, tuios.dev/nitpick]
+  paths:
+    - sketch/
+    - shot/
+    - plot/
+    - nitpick/
+    - cmd/sketch-wasm/
+  key_files:
+    - {path: shot/, why: "Renders a grid of cells to an image."}
+    - {path: sketch/, why: "Mermaid diagrams in pure Go."}
+  docs:
+    - https://tuios.dev/docs/libraries
+
+- id: build
+  name: Build, test and release
+  group: build
+  since: v0.0.5
+  plain: >
+    This is how tuios is checked and shipped. Thousands of tests, a fuzzer and
+    end-to-end runs check each change, and every release is one signed binary
+    per platform.
+  tech: >
+    GoReleaser builds the release (CGO off, -trimpath, -s -w, and inlining off
+    in the packages scripts/noinline-packages.txt lists), with libghostty-vt
+    built by Zig for the cgo targets. A size job holds each binary under a
+    ceiling and reports the delta on every pull request. internal/release
+    finds published releases and verifies a downloaded binary. internal/fuzz
+    is a property fuzzer with a shrinker that drives a real app.OS. e2e tests
+    drive real tuios processes; idle tests count wakeups, also with marmot's
+    profiler (marmot is a Go compiler on MLIR and LLVM that uses tuios as a
+    real-world test program). Lint checks run as tests.
+  runs: "CI on GitHub Actions; local runs through just."
+  dataflow: "In: source. Out: binaries, packages, test reports."
+  paths:
+    - internal/release/
+    - internal/releasenotes/
+    - internal/fuzz/
+    - cmd/tuios-fuzz/
+    - internal/lint/
+    - internal/testutil/
+    - internal/testknob/
+    - internal/apptest/
+    - internal/perf/
+    - internal/debuglog/
+    - scripts/
+    - internal/app/release_notes*
+    - internal/app/render_trace*
+    - internal/session/debug*
+    - internal/session/rig*
+    - cmd/tuios/upgrade*
+    - cmd/tuios/doctor*
+    - cmd/tuios/diagnostics*
+  key_files:
+    - {path: internal/fuzz/, why: "The property fuzzer."}
+    - {path: internal/release/, why: "Finds and verifies releases."}
+    - {path: .github/workflows/release.yml, why: "The release workflow."}
+  docs:
+    - https://tuios.dev/docs/contributing
+    - https://github.com/Gaurav-Gosain/marmot
+
+- id: toolkit
+  name: Shared helpers
+  group: core
+  plain: >
+    Small helper packages that many parts share, such as writing files safely
+    or formatting sizes. They keep the other parts short and the binary small.
+  tech: >
+    Out-of-line wrappers (jsonx, errfmt, sortx) keep generic code from being
+    instantiated many times, which saves binary size. atomicfile replaces files
+    in one step, shquote quotes for sh, lazyre compiles regexps on first use,
+    tarpack reads embedded gzipped tars, units and plural format numbers.
+  runs: "Everywhere."
+  dataflow: "Plain Go APIs."
+  paths:
+    - internal/jsonx/
+    - internal/errfmt/
+    - internal/sortx/
+    - internal/lazyre/
+    - internal/plural/
+    - internal/units/
+    - internal/shquote/
+    - internal/oneline/
+    - internal/atomicfile/
+    - internal/textedit/
+    - internal/pathroot/
+    - internal/tarpack/
+  key_files:
+    - {path: internal/atomicfile/, why: "Replaces a file in one step."}
+    - {path: internal/sortx/, why: "One shared sort to keep the binary small."}

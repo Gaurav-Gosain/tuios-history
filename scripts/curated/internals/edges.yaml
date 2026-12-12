@@ -1,0 +1,15 @@
+# Edges that are not Go imports: protocols and data paths between systems.
+- {from: client, to: daemon, kind: wire, label: "Binary frames on the unix socket", messages: [MsgHello, MsgAttach, MsgInput, MsgResize, MsgCreatePTY, MsgSubscribePTY, MsgUpdateState, MsgGetTerminalState, MsgClientFocus, MsgClientGraphics]}
+- {from: daemon, to: client, kind: wire, label: "Pane output, state and events", messages: [MsgPTYOutput, MsgTerminalState, MsgStateSync, MsgStateData, MsgClientJoined, MsgClientLeft, MsgSessionResize, MsgLayoutTree, MsgAgentMail, MsgHostsChanged]}
+- {from: cli, to: daemon, kind: wire, label: "JSON verbs, one line each way", verbs_from: [daemon, pty, layout, sessions, copy, config, appearance, render, sidebar]}
+- {from: agents, to: daemon, kind: wire, label: "Agent verbs: state, mail, questions, tasks", verbs_from: [agents]}
+- {from: pty, to: vt, kind: data, label: "PTY output bytes, parsed by the daemon's emulator and each client's"}
+- {from: vt, to: render, kind: data, label: "Cells, cursor and images of each pane"}
+- {from: hosts, to: daemon, kind: wire, label: "ssh link to another daemon, tuios stdio-proxy, multiplexed streams", verbs_from: [hosts]}
+- {from: transfer, to: hosts, kind: data, label: "Bulk streams with a credit window", verbs_from: [transfer]}
+- {from: trp, to: daemon, kind: wire, label: "QUIC streams: attach, verbs and copies", verbs_from: [trp]}
+- {from: web, to: client, kind: wire, label: "WebSocket: one app.OS per browser connection"}
+- {from: guios, to: daemon, kind: wire, label: "Verbs and pane streams through daemonclient"}
+- {from: mobile, to: hosts, kind: wire, label: "The host link over SSH, with the phone's own key"}
+- {from: plugins, to: daemon, kind: wire, label: "Verbs with a plugin token, hook commands back", verbs_from: [plugins]}
+- {from: tml, to: daemon, kind: wire, label: "TML surfaces and their events", verbs_from: [tml]}

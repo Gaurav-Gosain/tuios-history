@@ -1,0 +1,52 @@
+# Walkthroughs traced through the code. A step's code names a path and a
+# symbol (or a grep); internals.py finds the line and fails loudly when the
+# symbol is gone.
+
+- id: key-to-shell
+  title: A key press reaches the shell
+  plain: >
+    You press a key. Your terminal sends it to tuios, tuios decides it is meant
+    for the program in the pane, turns it into the bytes that program expects,
+    and the daemon writes them into the pane's PTY, where the shell reads them.
+  steps:
+    - system: client
+      plain: Your terminal sends the key. Bubble Tea turns it into a key message and calls the client's Update.
+      tech: OS.Update first notes state changes and settle probes, then hands every input message on.
+      code: {path: internal/app/update.go, sym: OS.Update}
+    - system: client
+      plain: The client passes the key to the input layer.
+      tech: internal/app cannot import internal/input, so the binary registers input.HandleInput with app.SetInputHandler at start; Update calls it through getInputHandler, after the screen saver and paste-hold checks.
+      code: {path: internal/app/update.go, grep: 'handler := getInputHandler\(\)', label: getInputHandler}
+    - system: input
+      plain: The input layer looks at the key first. Is a dialog open? Is it Esc? Should it show on screen?
+      tech: HandleKeyPress records the host key, feeds show-keys, drops bare modifier presses unless the pane asked for them (kitty flag ReportAllKeysAsEscapeCodes), handles Esc, then routeKey walks the open dialogs before the mode.
+      code: {path: internal/input/handler.go, sym: HandleKeyPress}
+    - system: input
+      plain: In terminal mode, a key that is not a tuios key goes to the pane.
+      tech: HandleTerminalModeKey checks the leader key and the global and terminal-mode bindings of the KeybindRegistry; an unbound key goes to typeIntoPane, which also sends it to every pane of a multifocus set.
+      code: {path: internal/input/keyboard_terminal.go, sym: typeIntoPane}
+      feature: key-command-palette
+    - system: input
+      plain: tuios writes the key in the form the program asked for.
+      tech: paneKeyBytes encodes for the focused window's emulator state, with the kitty keyboard protocol (CSI u) flags, modifyOtherKeys, or the legacy encoding of internal/keyenc. A TML pane gets the key as a TML event instead.
+      code: {path: internal/input/pane_key.go, sym: paneKeyBytes}
+    - system: pty
+      plain: The window sends the bytes. In a daemon session they go to the daemon.
+      tech: Window.SendInput writes the PTY directly in a standalone session. In a daemon session it calls DaemonWriteFunc, which OS.wireDaemonPTY set to DaemonClient.WritePTY for this pane id.
+      code: {path: internal/terminal/window_io.go, sym: Window.SendInput}
+    - system: client
+      plain: The client puts the bytes in a small binary message on the socket.
+      tech: TUIClient.WritePTY refuses an oversized paste, then writes one MsgInput frame (pane id and bytes) on the unix socket.
+      code: {path: internal/session/tuiclient.go, sym: TUIClient.WritePTY}
+    - system: daemon
+      plain: The daemon reads the message and finds the pane.
+      tech: The connection was classified as binary by its first byte (isJSONStart is false for a length prefix). serveConnection reads frames, serveMessage releases the frame budget at once for MsgInput, and handleMessage switches on the type.
+      code: {path: internal/session/daemon.go, sym: Daemon.handleMessage}
+    - system: daemon
+      plain: The daemon checks that this client may type into the pane, then writes the bytes.
+      tech: handleInput parses the pane id, asks refuseTypingInto (grants, a pane held by a prompt), writes with PTY.Write, and marks the session active and the key as a human key, which agent state reads.
+      code: {path: internal/session/daemon_handlers.go, sym: Daemon.handleInput}
+    - system: pty
+      plain: The bytes go into the PTY. The shell reads them as if you typed in a normal terminal.
+      tech: PTY.Write writes to the master side of the pseudo-terminal; the kernel's line discipline delivers them to the shell's stdin.
+      code: {path: internal/session/session.go, sym: PTY.Write}

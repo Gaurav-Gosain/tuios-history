@@ -1,0 +1,86 @@
+# Rules that put a command, an action, an option or a verb under a system.
+# The first rule whose regex matches wins. With no match: commands go to cli,
+# actions to input, options to config, verbs to daemon.
+
+# Import edges: a package's system when its files span several.
+package_system:
+  internal/app: client
+  internal/session: daemon
+  internal/config: config
+  internal/input: input
+  cmd/tuios: cli
+
+commands:
+  - {match: '^tuios (agent-|ask-|start-agent|resume-agent|list-agents|get-agent|set-agent|explain-agent|send-agent|read-agent|peek-prompt|respond|fan|delegate|task|review|checkpoint|worktree|ship|integration|mcp|pane-grants|set-pane-grants|queue|prompt|note|list-attention|stash|hold|agent)', system: agents}
+  - {match: '^tuios (tml|popup)', system: tml}
+  - {match: '^tuios (plugins|plugin-|hooks|list-hooks|tmux|tmux-shim|tape|rex|xpanes)', system: plugins}
+  - {match: '^tuios (hosts|forward|ssh|ssh-agent-path|remote)', system: hosts}
+  - {match: '^tuios (connect|server)', system: trp}
+  - {match: '^tuios (cp|transfers)', system: transfer}
+  - {match: '^tuios (pair)', system: mobile}
+  - {match: '^tuios (daemon|kill-server|restart-server|keep-awake|status|list-clients|detach-client|logs|list-verbs|call|subscribe|whoami)', system: daemon}
+  - {match: '^tuios (ls|attach|new( |$)|kill-session|rename-session|switch-session|session-info|resurrect|set-session|stash)', system: sessions}
+  - {match: '^tuios (layout|split-window|swap-window|move-window|resize-window|zoom-window|set-layout|select-workspace|set-workspace|close-workspace|list-workspaces|pip)', system: layout}
+  - {match: '^tuios (new-window|close-window|focus-window|get-window|set-window|list-windows|capture-pane|send-keys|send-text|run( |$)|run-command|pipe-pane|clear-history|display-env|wait-for|time-marks|pane-view|record-pane)', system: pty}
+  - {match: '^tuios (list-buffers|show-buffer|set-buffer|paste-buffer|delete-buffer)', system: copy}
+  - {match: '^tuios (theme|import-theme|list-themes|look|list-glyphs)', system: appearance}
+  - {match: '^tuios (config|get-config|set-config|list-options)', system: config}
+  - {match: '^tuios (keybinds|actions)', system: input}
+  - {match: '^tuios (bar-status|refresh-dock|list-dock-components|rail-view|notify)', system: sidebar}
+  - {match: '^tuios (screenshot)', system: render}
+  - {match: '^tuios (mermaid)', system: libraries}
+  - {match: '^tuios (update|doctor|tutor|thanks|completion)', system: build}
+  - {match: '^tuios (tutor)', system: web}
+
+actions:
+  - {match: '@.*(inbox|mail|review|message_view)', system: agents}
+  - {match: '^(cockpit|inbox|agent|agents|mail|review|approve|deny|answer|fan|task|worktree|reply|dismiss|snooze|ask)', system: agents}
+  - {match: '@.*(copy|hints_mode)', system: copy}
+  - {match: '^(copy|selection|hints|paste|buffer|yank|scrollback|search|multi_copy|clear_scrollback|time_marks)', system: copy}
+  - {match: '@.*(sidebar|files|quick_look|transfers)', system: sidebar}
+  - {match: '^(sidebar|rail|dock|file_|files|quick_look|quicklook|notification)', system: sidebar}
+  - {match: '^(transfer)', system: transfer}
+  - {match: '^(snap|tile|tiling|toggle_tiling|swap|resize|split|layout|master|workspace|switch_workspace|move_and_follow|move_to_workspace|next_workspace|prev_workspace|zoom|minimize|restore|bsp|equalize|rotate|pip|scroll_column|column)', system: layout}
+  - {match: '^(theme|accent|set_accent|set_session_accent|look|glyph|effect|cycle_theme)', system: appearance}
+  - {match: '^(session|new_session|detach|scratch|stash|resurrect|switch_session|next_session|prev_session|rename_session|kill_session|close_session)', system: sessions}
+  - {match: '^(host|machine|ssh|new_window_ssh|remote)', system: hosts}
+  - {match: '^(tape|record|plugin)', system: plugins}
+  - {match: '^(settings|reload_config|keybind|edit_config)', system: config}
+  - {match: '^(screenshot|showkeys|screen_saver|screensaver|debug)', system: render}
+  - {match: '@.*gui', system: guios}
+
+options:
+  - {match: '^(agents|tasks|approvals|notifications\.agent|mail|review|inbox|cockpit|worktree|integration|push)', system: agents}
+  - {match: '^(appearance\.(sidebar|dock|rail|files)|sidebar|dock|files|quick_look|status_bar|bar)', system: sidebar}
+  - {match: '^(appearance\.(theme|background|.*_background|.*color|.*colour|accent|glyph|border|kitty|image|look)|theme|look|glyphs|omarchy)', system: appearance}
+  - {match: '^appearance\.(animation|motion|max_fps|effects|dim)', system: render}
+  - {match: '^(layout|tiling|workspaces|bsp)', system: layout}
+  - {match: '^(keybindings|keys|mouse|input|leader)', system: input}
+  - {match: '^(copy|hints|clipboard|links|paste)', system: copy}
+  - {match: '^(daemon\.trp|trp)', system: trp}
+  - {match: '^(hosts|link|remote|ssh|federation)', system: hosts}
+  - {match: '^(daemon|startup|service)', system: daemon}
+  - {match: '^(session|scratch|resurrect|save|stash)', system: sessions}
+  - {match: '^(plugins|hooks|rex|tape|herdr|tmux)', system: plugins}
+  - {match: '^(screenshot|recording)', system: render}
+  - {match: '^(shell|pane_log|panes)', system: pty}
+  - {match: '^(web|learn)', system: web}
+  - {match: '^(gui|guios)', system: guios}
+  - {match: '^(mobile|phone)', system: mobile}
+
+verbs:
+  - {match: '^(add-reply|agent|answer|ask|approval|approve|attach-task|block-task|claim|add-task|move-task|task|delegate|fan|compare-fan|checkpoint|review|worktree|bundle-worktree|mail|send-agent|read-agent|list-agents|set-agent|get-agent|explain-agent|peek-prompt|prompt|queue|cancel-queued|respond|ship|dismiss-attention|list-attention|attention|start-agent|resume-agent|stash|note|hold|check-hold|release-hold|pane-grants|set-pane-grants|subagent|transcript|conversation|artifact|deny|human)', system: agents}
+  - {match: '^(file-|transfer|cp-|drop-files)', system: transfer}
+  - {match: '^(connect-host|disconnect-host|host|hosts|link|port-|open-host|forward|machine)', system: hosts}
+  - {match: '^(trp)', system: trp}
+  - {match: '^(tml|popup|surface)', system: tml}
+  - {match: '^(plugin|hook|rex|herdr|tape)', system: plugins}
+  - {match: '^(arrange|set-layout|split|swap|move-window|resize|zoom|layout|select-workspace|workspace|close-workspace|set-workspace|pip)', system: layout}
+  - {match: '^(list-sessions|new-session|kill-session|rename-session|switch-session|session|resurrect|detach-client|attach-presence|set-session)', system: sessions}
+  - {match: '^(capture-pane|send-keys|send-text|run|exec|new-window|close-window|close-pane|focus-window|get-window|set-window|list-windows|pipe-pane|clear-history|display-env|pane-|stream-pane|wait|type)', system: pty}
+  - {match: '^(list-buffers|show-buffer|set-buffer|paste-buffer|delete-buffer|paste-image|find|search)', system: copy}
+  - {match: '^(theme|list-themes|glyph|look)', system: appearance}
+  - {match: '^(get-config|set-config|list-options|apply-config|option)', system: config}
+  - {match: '^(dock|rail|bar|preview|program-status|ports)', system: sidebar}
+  - {match: '^(screenshot|render)', system: render}
+  - {match: '^(push|webpush|pair)', system: mobile}
