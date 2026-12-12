@@ -517,3 +517,41 @@
       tech: Agent hooks call verbs such as set-agent-state. The daemon keeps each pane's agent state and pushes it to every client's sidebar.
       code: {path: internal/session/verb_handlers.go, sym: Daemon.verbSetAgentState}
       feature: verb-set-agent-state
+
+- id: agent-state-to-rail
+  title: An agent's state reaches the rail
+  plain: >
+    Claude Code finishes a turn in a pane. A hook tells tuios at once, the
+    daemon records the new state, and every attached tuios window shows the
+    pane as done in its rail, without polling the screen.
+  steps:
+    - system: agents
+      plain: The agent's hook runs tuios agent-hook with the event, such as Stop.
+      tech: The hook line that tuios integration install writes runs tuios agent-hook claude-code. agenthook.Run reads the payload on stdin, maps the event to a state through the harness manifest, and gives up after agenthook.Deadline (500 ms) so a slow daemon never holds the agent.
+      code: {path: cmd/tuios/agent_hook.go, sym: newAgentHookCommand}
+      feature: cmd-agent-hook
+    - system: agents
+      plain: The hook sends the state to the daemon.
+      tech: reportHook asks which set-agent-state fields the daemon takes, then calls set-agent-state with the state, the source report and the activity line, as one JSON verb on the daemon socket.
+      code: {path: internal/agenthook/agenthook.go, sym: reportHook}
+    - system: daemon
+      plain: The daemon checks the pane and the report.
+      tech: setAgentState resolves the pane the caller may report for and hands the report to the session.
+      code: {path: internal/session/verb_handlers.go, sym: Daemon.setAgentState}
+      feature: verb-set-agent-state
+    - system: agents
+      plain: The session decides whether this report wins over what it knows.
+      tech: applyAgentReport runs inside mutateState. A report from a lower-ranked source (screen, stall) cannot override a held claim from a hook, and if_state guards refuse a stale report.
+      code: {path: internal/session/agent_state.go, sym: Session.applyAgentReport}
+    - system: daemon
+      plain: The new state goes out to every window attached to the session.
+      tech: mutateState bumps the state version and calls publishState, which drops a snapshot older than the last one sent and calls the state sink. The sink is broadcastStateSync, which sends the snapshot to each attached client.
+      code: {path: internal/session/session.go, sym: Session.publishState}
+    - system: client
+      plain: Your tuios window takes the new state.
+      tech: The daemon read loop queues the snapshot with QueueStateSync, which keeps only the newest one when the Update loop is busy. StateSyncMsg in Update calls ApplyStateSyncFrom, and adoptWindowState sets the window's AgentState.
+      code: {path: internal/app/session.go, sym: adoptWindowState}
+    - system: sidebar
+      plain: The rail redraws the pane's row with its new state.
+      tech: On the next frame sidebarPanelLines hashes what the rail shows (sidebarSignature mixes in each pane's AgentState). The hash changed, so it rebuilds the rail lines once and caches them until the next change.
+      code: {path: internal/app/sidebar_cache.go, sym: OS.sidebarPanelLines}
