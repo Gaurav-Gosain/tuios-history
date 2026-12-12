@@ -252,6 +252,18 @@ numbers:
     unit: "ms"
     how: "RaceDelay constant in trp/transport/dial.go."
     rev: "9accc5c2f"
+  - metric: "Queue wait at a shaped bottleneck during a bulk copy, median"
+    value: "3-5 paced vs 32-49 unpaced"
+    unit: "ms"
+    how: |-
+      TestE2EPacedBulkKeepsKeystrokesFast and the Accepted variant in trp/session, run with -v on QUIC and TCP. The test shapes a link and sends keystrokes beside bulk data.
+    rev: "9accc5c2f"
+  - metric: "Keystroke echo p95 during a bulk copy, TCP carrier"
+    value: "60-63 paced vs 218-221 unpaced"
+    unit: "ms"
+    how: |-
+      Same test, TCP carrier. On QUIC the p95 was 80-93 ms paced vs 101-102 ms unpaced. The paced lane moved 10.5-12.9 MB against 14.6-15.1 MB unpaced in the same time.
+    rev: "9accc5c2f"
 failure:
   - when: "The network drops for a minute"
     then: "Streams end. The client dials again with its resume token."
