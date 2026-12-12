@@ -237,3 +237,115 @@
   plain: "Give each agent its own git worktree, save checkpoints of its work, and commit, push and open a pull request from tuios."
   related: [cmd-worktree, cmd-checkpoint, cmd-ship]
   docs: https://tuios.dev/docs/worktrees
+
+# ---------------------------------------------------------------- phone app capabilities
+- id: cap-mobile-pair
+  kind: capability
+  name: Pair a phone by QR code
+  system: mobile
+  via: cli
+  plain: "Run tuios pair on the computer and scan the QR code with the phone app. You accept the phone key, and the phone gets a key that can run only the tuios link."
+  tech: "runPair serves a one-time /v1/pair listener on tailnet and private LAN addresses. Link.Pair posts the device key with an HMAC-SHA256 keyed by the code token. The computer writes a [hosts.DEVICE] table and a forced-command key line, and the phone pins the host key."
+  code: [{path: cmd/tuios/pair_command.go, sym: runPair}, {path: internal/pairclient/pairclient.go, sym: Link.Pair}]
+  related: [cmd-pair]
+- id: cap-mobile-answer
+  kind: capability
+  name: Answer agents from the phone
+  system: mobile
+  plain: "The phone Inbox shows the agents that wait for you. You approve, deny or reply with one tap, or queue a message for later."
+  tech: "backend.Approve and Deny go through the shared appui model to reply-approval. Reply sends send-agent-message. Every action is a daemon verb over the machine's link."
+  code: [{path: cmd/tuios-mobile/backend.go, sym: backend.Approve}, {path: cmd/tuios-mobile/backend.go, sym: backend.Reply}]
+  related: [verb-reply-approval, verb-send-agent-message, verb-dismiss-attention]
+- id: cap-mobile-panes
+  kind: capability
+  name: Panes on the phone
+  system: mobile
+  plain: "Open any pane of a paired computer on the phone, read it and type into it, with a key bar for Ctrl, Esc and arrows."
+  tech: "backend.OpenPane builds a termview.Term and streams the pane into it with stream-pane. termview encodes keys and the mouse in the modes the pane asked for."
+  code: [{path: cmd/tuios-mobile/backend.go, sym: backend.OpenPane}, {path: internal/appui/termview/keybar.go, sym: Term.Press}]
+  related: [verb-stream-pane]
+- id: cap-mobile-push
+  kind: capability
+  name: Push notifications on the phone
+  system: mobile
+  plain: "The phone shows a notification when an agent needs you, also when the app is closed. The push service never sees the text."
+  tech: "The daemon sends encrypted Web Push to each subscribed device. On Android, UnifiedPush hands the push to the app, which decrypts it in Go with pushnotify.Decrypt."
+  code: [{path: cmd/tuios-mobile/upush/upush.go}, {path: internal/session/daemon_webpush.go, sym: newWebPusher}]
+  related: [cmd-pair]
+- id: cap-mobile-battery
+  kind: capability
+  name: Links pause in the background
+  system: mobile
+  plain: "When the app is in the background for 10 seconds, it closes its links to save battery. A notification or opening the app starts them again."
+  tech: "backend.SetAway arms a pauseAfter timer. backend.pause stops every conn. backend.wake starts them for an answer and pauses them again after linkWait plus pauseAfter."
+  code: [{path: cmd/tuios-mobile/backend.go, sym: backend.SetAway}, {path: cmd/tuios-mobile/backend.go, sym: backend.pause}]
+  related: [cmd-pair]
+- id: cap-mobile-links
+  kind: capability
+  name: Phone links over SSH or tuios://
+  system: mobile
+  via: hosts
+  plain: "The phone reaches a computer over the tuios host link with its own key, or over tuios:// when the computer runs tuios server --listen."
+  tech: "dial.SSHLink opens the federation link over SSH with the pinned host key. A tuios:// address goes through trpclient.Dial instead."
+  code: [{path: internal/dial/sshlink.go, sym: SSHLink}, {path: internal/dial/sshlink.go, sym: pinHostKey}]
+  related: [cmd-pair, cmd-connect]
+- id: cap-mobile-forms
+  kind: capability
+  name: Foldables, tablets and keyboards
+  system: mobile
+  plain: "On a foldable the list and the pane sit on the two sides of the hinge. With a hardware keyboard the key bar hides, and a mouse gets hover and right click."
+  tech: "Two MyGo plugins in Kotlin report the fold posture and hinge (fold) and the input devices and window mode (hwinput)."
+  code: [{path: cmd/tuios-mobile/fold/fold.go}, {path: cmd/tuios-mobile/hwinput/hwinput.go}]
+  related: [cmd-pair]
+
+# ---------------------------------------------------------------- library capabilities
+- id: cap-lib-sketch
+  kind: capability
+  name: Mermaid diagrams in Go
+  system: libraries
+  plain: "tuios.dev/sketch draws Mermaid diagrams as SVG, PNG or text, with no browser and no C code. It knows 33 diagram families."
+  tech: "sketch.Render parses and lays out the source and returns SVG. The text package draws box-drawing text and raster turns SVG into pixels."
+  code: [{path: sketch/api.go, sym: Render}]
+  related: [cmd-mermaid]
+  docs: https://tuios.dev/docs/libraries
+- id: cap-lib-sketch-core
+  kind: capability
+  name: Small diagram core with a plugin
+  system: libraries
+  plain: "tuios links only the eight common diagram types. For other types it asks the sketch plugin, so the binary stays smaller."
+  tech: "sketch/core is the same API with eight types and about 2.7 MB less code. internal/sketchplugin runs the plugin program for the other types and returns text cells or SVG."
+  code: [{path: sketch/core/api.go, sym: Render}, {path: internal/sketchplugin/sketchplugin.go}]
+  related: [cmd-mermaid]
+- id: cap-lib-shot
+  kind: capability
+  name: Terminal cells to pictures
+  system: libraries
+  plain: "tuios.dev/shot turns a grid of terminal cells into a PNG, SVG, HTML, ANSI or text picture, with an optional window frame."
+  tech: "FromScreen reads a Grid from an emulator. shot.Render writes one format in one call. tuios uses it for screenshots, look sharing and previews."
+  code: [{path: shot/render.go, sym: Render}, {path: shot/resolve.go, sym: FromScreen}]
+  related: [cmd-screenshot, cmd-look]
+- id: cap-lib-mosaic
+  kind: capability
+  name: Pictures as text cells
+  system: libraries
+  via: render
+  plain: "When your terminal draws no images, tuios shows a pane's picture with block characters in two colours per cell."
+  tech: "mosaic.Encode maps each cell to a block glyph with a foreground and background colour, the way chafa's symbol mode does."
+  code: [{path: shot/mosaic/mosaic.go, sym: Encode}]
+  related: [cmd-screenshot]
+- id: cap-lib-plot
+  kind: capability
+  name: Charts as terminal cells
+  system: libraries
+  via: tml
+  plain: "tuios.dev/plot draws bar, line, pie, heatmap and other charts in terminal cells. TML chart nodes use it."
+  tech: "A chart draws into a plot.Grid of graphemes with roles. The host maps each role to its own colour at its own colour depth."
+  code: [{path: plot/grid.go, sym: NewGrid}]
+  related: []
+- id: cap-lib-nitpick
+  kind: capability
+  name: Go code hygiene checks
+  system: libraries
+  plain: "tuios.dev/nitpick finds dropped errors, comments that repeat the code, deep nesting and similar problems in Go code. It can check only the lines a change touched."
+  tech: "Each rule is a go/analysis Analyzer with a measured precision. The nitpick command limits findings to a diff."
+  code: [{path: nitpick/rules.go, sym: Rules}]
