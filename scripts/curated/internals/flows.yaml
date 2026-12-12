@@ -50,3 +50,320 @@
       plain: The bytes go into the PTY. The shell reads them as if you typed in a normal terminal.
       tech: PTY.Write writes to the master side of the pseudo-terminal; the kernel's line discipline delivers them to the shell's stdin.
       code: {path: internal/session/session.go, sym: PTY.Write}
+
+- id: output-to-pixels
+  title: Output from a program becomes pixels
+  plain: >
+    A program prints text. The daemon reads it from the PTY, keeps a copy, and
+    sends it to every tuios window that shows the pane. Each window updates its
+    own picture of the pane, and tuios sends only the changed cells to your
+    terminal, which draws them.
+  steps:
+    - system: pty
+      plain: The daemon reads what the program printed, up to 16 KB at a time.
+      tech: PTY.readOutput loops on the PTY master. It first waits while a subscriber is too slow (holdForSlowSubscribers), so a flood cannot grow memory without bound.
+      code: {path: internal/session/session.go, sym: PTY.readOutput}
+    - system: pty
+      plain: Every byte gets a number, and the last 64 KB are kept.
+      tech: appendToBuffer adds the bytes to outputSeq, a counter of every byte the pane ever produced, and to a ring that grows by powers of two up to 64 KB. A client that reconnects names the number it has, and the ring replays from there.
+      code: {path: internal/session/session.go, sym: PTY.appendToBuffer}
+    - system: vt
+      plain: The daemon's own emulator reads the same bytes, so it can answer the program's questions and remember the screen.
+      tech: vtWriter is a goroutine per pane that feeds chunks to the emulator (feedVT), answers queries such as DA1 and OSC 11, follows focus reporting and program status, and freezes the pane's emulator after repeated faults instead of taking the daemon down.
+      code: {path: internal/session/session.go, sym: PTY.vtWriter}
+    - system: daemon
+      plain: The daemon sends the bytes to every client that shows the pane.
+      tech: broadcast scans the chunk for kitty and sixel frames, then pushes it to each subscriber's queue. A subscriber that falls behind is marked gapped and later resumes from the ring.
+      code: {path: internal/session/session.go, sym: PTY.broadcast}
+    - system: client
+      plain: Your tuios window receives the bytes for that pane.
+      tech: The client's reader goroutine decodes MsgPTYOutput and calls the handler that subscribeToPTY registered for the pane id, after primePaneFromDaemon filled the window from a snapshot at a known stream position.
+      code: {path: internal/session/tuiclient.go, sym: TUIClient.handleMessage}
+    - system: vt
+      plain: The window's own copy of the emulator reads the bytes too.
+      tech: WriteOutputAsync queues the chunk with back-pressure; the window's writer goroutine calls WriteOutput, which parses into the window's emulator, sets HasNewOutput and marks the content dirty. Replies from this copy are dropped, because the daemon already answered.
+      code: {path: internal/terminal/window_io.go, sym: Window.WriteOutput}
+    - system: render
+      plain: tuios notices which panes changed and asks for one new frame.
+      tech: There is no idle timer. MarkTerminalsWithNewContent collects windows with new output on the frame tick, and kickFlush wakes the program's ticker only when a frame is wanted, capped by appearance.max_fps.
+      code: {path: internal/app/os_render.go, sym: OS.MarkTerminalsWithNewContent}
+    - system: render
+      plain: tuios builds the new screen from all panes, borders and bars.
+      tech: View culls panes off screen, reuses each unchanged window's cached layer, stacks layers by z-order and composes them into cells, with backgrounds painted only on cells that have none.
+      code: {path: internal/app/render.go, sym: OS.View}
+    - system: render
+      plain: Only the cells that changed are written to your terminal.
+      tech: termio.Screen diffs the composed cell buffer against the last frame and writes the changed cells, the terminal modes and the cursor in one write, inside synchronized output (mode 2026) when the terminal has it.
+      code: {path: internal/termio/screen.go, sym: Screen.Commit}
+
+- id: agent-asks-human
+  title: An agent asks you a question
+  plain: >
+    An agent needs a decision, so it asks you. The question appears in the
+    Inbox of every tuios window. You pick an answer, and the agent gets it,
+    with proof that a person answered and not another program.
+  steps:
+    - system: agents
+      plain: The agent runs tuios ask-human with a short question and the answers you can pick.
+      tech: runAskHuman sends the ask-human verb on the daemon socket and waits on the same connection; the default wait is agents.ask_wait_seconds (120 s).
+      code: {path: cmd/tuios/ask_human_command.go, sym: runAskHuman}
+      feature: cmd-ask-human
+    - system: daemon
+      plain: The daemon checks what this pane may do.
+      tech: admitVerb looks the verb up, checks parameter names, refuses agent verbs when agents are off, applies the link policy, and checks the pane's grants and scope.
+      code: {path: internal/session/verb_protocol.go, sym: Daemon.admitVerb}
+    - system: agents
+      plain: The daemon checks the question. It must be one short line with one to nine answers.
+      tech: verbAskHuman refuses over a link (a question goes to the person at this machine), limits the question to 160 bytes and each of 1 to 9 options to 60 bytes, and asks as the calling pane only.
+      code: {path: internal/session/ask_human.go, sym: Daemon.verbAskHuman}
+      feature: verb-ask-human
+    - system: agents
+      plain: The question becomes an item in the Inbox.
+      tech: attentionStore.openAsk makes an attention item with a request id, replaces an older question from the same pane, publishes an attention event and saves the store to disk after a short delay.
+      code: {path: internal/session/ask_human.go, sym: attentionStore.openAsk}
+    - system: agents
+      plain: The agent waits. Its pane shows that it asks you something.
+      tech: awaitAsk marks the pane as asking (showAsk) and blocks the verb on the hold's channel until an answer, the timeout or a daemon stop. After a timeout the question stays open, and the agent can rejoin it with its request id.
+      code: {path: internal/session/ask_human.go, sym: Daemon.awaitAsk}
+    - system: client
+      plain: Your tuios window sees the new item at once.
+      tech: Each client runs an Inbox watcher on its own connection; it lists the attention items, then subscribes to attention and task events from the listing's sequence number, so nothing is missed between the two.
+      code: {path: internal/app/inbox.go, sym: inboxWatchOnce}
+    - system: agents
+      plain: You open the Inbox with ctrl+b i and press the number of your answer.
+      tech: inboxAnswerAskCmd sends answer-ask with the human nonce this client got in its attach reply. A program in a pane never gets that nonce.
+      code: {path: internal/app/inbox.go, sym: OS.inboxAnswerAskCmd}
+      feature: key-prefix-inbox
+    - system: agents
+      plain: The daemon checks that a person answered, and that the answer is one of the choices.
+      tech: verbAnswerAsk accepts only a nonce held by a client attached now (or a shell outside every pane when daemon.respond_from_shell is on). The first answer wins; a later one gets the answer that stands.
+      code: {path: internal/session/ask_human.go, sym: Daemon.verbAnswerAsk}
+      feature: verb-answer-ask
+    - system: agents
+      plain: The agent gets your answer, marked as coming from a person.
+      tech: askResult returns status, answer, answer_index, answered_by and verified_human true. If the agent's connection is gone, the answer is mailed to its pane instead (mailAskAnswer).
+      code: {path: internal/session/ask_human.go, sym: askResult}
+
+- id: attach-remote
+  title: Attaching to a session on another machine
+  plain: >
+    You attach to a session on another machine as if it were here. Your tuios
+    asks your own daemon to connect through, the daemon uses its link to that
+    machine, and from then on your window talks to the far daemon directly.
+  steps:
+    - system: sessions
+      plain: You run tuios attach --host build.
+      tech: runDaemonSessionOn connects through the host when one is named, with the client's size and capabilities, instead of dialing the local session.
+      code: {path: cmd/tuios/session_commands.go, sym: runDaemonSessionOn}
+      feature: cmd-attach
+    - system: client
+      plain: Your tuios asks the daemon on this machine to connect it to the other machine.
+      tech: ConnectThroughHost dials this machine's daemon (dialHub) and sends open-host-connection, with the SSH agent socket so the far side can use your keys.
+      code: {path: internal/session/tuiclient_host.go, sym: TUIClient.ConnectThroughHost}
+    - system: hosts
+      plain: The daemon checks the machine is one you added, and opens a stream to it.
+      tech: verbOpenHostConnection checks the host is in [hosts] and not this machine, then opens a stream on the link with OpenConnectionAs, marked human when the caller may act as the person.
+      code: {path: internal/session/verb_host_connection.go, sym: Daemon.verbOpenHostConnection}
+      feature: verb-open-host-connection
+    - system: hosts
+      plain: The link to that machine already exists. It is one ssh connection.
+      tech: The federation manager keeps one link per host. It dials ssh in batch mode with connection sharing and keepalives, and runs tuios stdio-proxy on the far side. OpenConnectionAs waits for the link to settle and opens a new stream on it.
+      code: {path: internal/federation/dial.go, sym: SSHArgs}
+    - system: hosts
+      plain: Many streams share that one ssh connection.
+      tech: The mux frames each stream with an id. Ordinary frames go first; bulk frames wait for an empty ordinary lane; windowed streams keep to a credit window, so one stalled reader cannot block the others.
+      code: {path: internal/federation/mux.go, sym: mux.open}
+    - system: hosts
+      plain: On the other machine, each stream connects to the daemon there.
+      tech: tuios stdio-proxy runs ServeProxy, which dials the far daemon's local socket for every stream the link opens (serveStream).
+      code: {path: internal/federation/proxy.go, sym: ServeProxy}
+    - system: daemon
+      plain: Your daemon now only passes the bytes along.
+      tech: After the verb's answer, the connection is taken over by relayHostConnection, which copies bytes both ways between your client and the stream.
+      code: {path: internal/session/verb_host_connection.go, sym: Daemon.relayHostConnection}
+    - system: client
+      plain: Your tuios greets the far daemon like any local one.
+      tech: The client runs the ordinary binary handshake through the relay. A far daemon that speaks a different attach protocol is reported as a HostHandshakeError that names the machine.
+      code: {path: internal/session/tuiclient.go, sym: TUIClient.handshake}
+    - system: sessions
+      plain: The panes fill in from the far machine and stay live.
+      tech: Each pane is primed from a snapshot of the far daemon's emulator and then follows the stream from that position, the same rehydration as a local attach.
+      code: {path: internal/app/session.go, sym: OS.primePaneFromDaemon}
+
+- id: split-pane
+  title: Splitting a pane
+  plain: >
+    You split a pane in two. tuios checks that both halves are big enough,
+    asks the daemon for a new shell, puts the new pane beside the old one in
+    the layout tree, and tells both programs their new size.
+  steps:
+    - system: input
+      plain: You press ctrl+b then |. The key map says this means split vertical.
+      tech: The prefix table maps the chord to split_vertical, and the ActionDispatcher runs handleSplitVertical (it starts a pane on another machine instead when new panes follow ssh).
+      code: {path: internal/input/actions.go, sym: handleSplitVertical}
+      feature: key-split-vertical
+    - system: layout
+      plain: tuios checks that both halves will be big enough.
+      tech: splitFocused asks SplitRefusal, which calls BSPTree.CanSplit with the default ratio and the gap. In a daemon session it remembers the direction and the target pane (pendingSplitDir, pendingSplitTarget) for when the new window arrives.
+      code: {path: internal/app/tiling_bsp.go, sym: OS.splitFocused}
+    - system: client
+      plain: tuios asks the daemon for a new pane, already at its final size.
+      tech: addDaemonWindowWith computes the new pane's content size so the program starts at the size it will have, and sends a NewWindow intent (MsgExecuteCommand).
+      code: {path: internal/app/os_window.go, sym: OS.addDaemonWindowWith}
+    - system: daemon
+      plain: The daemon adds a window to the session.
+      tech: handleExecuteCommand runs NewWindow in the daemon (it is daemon-owned), which calls Session.AddDaemonWindowWith and records the window in the session state.
+      code: {path: internal/session/daemon_command.go, sym: Daemon.handleExecuteCommand}
+    - system: pty
+      plain: The daemon starts your shell in a new PTY.
+      tech: Session.CreatePTY spawns the shell through ptyspawn with the pane's environment (TUIOS_SESSION, TUIOS_PANE_ID, a pane token) and starts its reader.
+      code: {path: internal/session/session.go, sym: Session.CreatePTY}
+    - system: layout
+      plain: The new pane arrives in your window and joins the layout tree next to the old one.
+      tech: adoptSyncedWindows takes the windows the state sync created; insertSyncedWindow inserts the leaf beside the remembered target in the workspace's BSP tree.
+      code: {path: internal/app/session.go, sym: OS.insertSyncedWindow}
+    - system: layout
+      plain: The tree gives every pane its rectangle.
+      tech: BSPTree.ApplyLayout walks the tree and splits each node's rectangle by its ratio, leaving the separator gap.
+      code: {path: internal/layout/bsp.go, sym: BSPTree.ApplyLayout}
+    - system: layout
+      plain: Both panes get their new size, and their programs redraw.
+      tech: TileAllWindows resizes every window. A window's resize goes to the daemon as MsgResize, which resizes the PTY, so the program gets SIGWINCH.
+      code: {path: internal/app/tiling.go, sym: OS.TileAllWindows}
+    - system: sessions
+      plain: The new layout goes back to the daemon, so other windows and commands see it.
+      tech: SyncStateToDaemon pushes the session state with a version; the daemon merges pushes by version, so an older push cannot undo a newer change.
+      code: {path: internal/app/session.go, sym: OS.SyncStateToDaemon}
+
+- id: tuios-cp
+  title: Copying a file with tuios cp
+  plain: >
+    You copy a file to another machine. The daemon on this machine runs the
+    copy as a job, sends the bytes over the link to the other daemon, and
+    checks every byte. If the link drops, the copy goes on from where it
+    stopped.
+  steps:
+    - system: transfer
+      plain: You run tuios cp ./build.tar build:/srv/.
+      tech: runCp parses each side (a host name before a colon, or a tuios:// URI), starts the job with the transfer-start verb, then follows its progress and asks about conflicts.
+      code: {path: cmd/tuios/cp_command.go, sym: runCp}
+      feature: cmd-cp
+    - system: transfer
+      plain: The daemon checks both ends and starts a job.
+      tech: verbTransferStart checks each endpoint and what the caller may do on it (checkTransferEnds), then transferManager.start makes the job and returns its id.
+      code: {path: internal/session/transfer.go, sym: Daemon.verbTransferStart}
+      feature: verb-transfer-start
+    - system: transfer
+      plain: The job is written down, so a restart of the daemon does not lose it.
+      tech: The manager saves each job that has not ended to a journal under the state folder; a new daemon reads it and goes on from the part files.
+      code: {path: internal/session/transfer_journal.go, sym: transferManager.save}
+    - system: transfer
+      plain: If part of the file is already there, the copy goes on from that point.
+      tech: copyFile reads the size of the part file, and compares the hash of its tail with the same bytes of the source before it trusts the part.
+      code: {path: internal/session/transfer.go, sym: transferManager.copyFile}
+    - system: hosts
+      plain: For the far machine, tuios opens a file stream through that machine's daemon.
+      tech: fileEnd.openWrite on a remote end dials the host's files over the link (dialHostFiles) and opens open-file-stream in write mode at the offset, compressed when that helps.
+      code: {path: internal/session/transfer_ends.go, sym: fileEnd.openWrite}
+    - system: hosts
+      plain: The bytes travel in big chunks, but your typing still goes first.
+      tech: Bulk frames of at most 64 KiB use a second lane that waits for ordinary frames (prioLock), under a credit window of twice the bytes of the shortest round trip, from 256 KiB to 16 MiB.
+      code: {path: internal/federation/bulk.go, sym: prioLock}
+    - system: transfer
+      plain: Every byte is checked.
+      tech: A sha256 of the bytes sent is compared with the source's; a mismatch aborts the part. A remote write goes through an os.Root at the home folder and a deny list.
+      code: {path: internal/session/verb_files_confine.go, sym: linkDenyHome}
+    - system: transfer
+      plain: The finished file takes its place in one step.
+      tech: fileEnd.commit renames the part file into place with the conflict policy, the mode and the modification time, so a reader never sees half a file.
+      code: {path: internal/session/transfer_ends.go, sym: fileEnd.commit}
+    - system: transfer
+      plain: You see the progress in the terminal and in the transfers panel.
+      tech: The manager publishes job events with rate and bytes; tuios cp and the transfers panel read them.
+      code: {path: internal/session/transfer_journal.go, sym: transferManager.publish}
+
+- id: daemon-upgrade
+  title: Upgrading the daemon while programs keep running
+  plain: >
+    You install a new tuios. The running daemon hands everything to the new
+    version in the same process: the shells keep running, their screens stay,
+    and your windows reconnect by themselves.
+  steps:
+    - system: daemon
+      plain: You run tuios daemon upgrade.
+      tech: The command sends the daemon-upgrade verb with the absolute path of the new binary.
+      code: {path: cmd/tuios/daemon_upgrade.go, sym: daemonUpgradeCommand}
+      feature: cmd-daemon-upgrade
+    - system: daemon
+      plain: The daemon checks who asks. From a pane, you must say yes in a dialog.
+      tech: verbDaemonUpgrade refuses over a link and from a plugin. From a pane it opens a confirm dialog at every attached client and pins the file so a binary swapped during the check is refused.
+      code: {path: internal/session/handoff_verb.go, sym: Daemon.verbDaemonUpgrade}
+      feature: verb-daemon-upgrade
+    - system: daemon
+      plain: The daemon checks that the new binary can take over.
+      tech: preflightBinary opens the binary, asks it which handoff manifest versions it reads (handoff-accepts), and records its file identity.
+      code: {path: internal/session/handoff_preflight.go, sym: preflightBinary}
+    - system: daemon
+      plain: The daemon pauses for a moment.
+      tech: handoffRun.prepare stops accepting connections, holds pending checks and quiets the PTY readers. Each step pushes an undo, so a failure puts everything back.
+      code: {path: internal/session/handoff.go, sym: handoffRun.prepare}
+    - system: sessions
+      plain: It writes down every session, window and screen.
+      tech: writeManifest records the sessions, windows, panes and each emulator's state in a versioned manifest (HandoffVersion 4, readable back to 2). The PTY file descriptors are kept open across exec.
+      code: {path: internal/session/handoff.go, sym: handoffRun.writeManifest}
+    - system: daemon
+      plain: The old daemon becomes the new one.
+      tech: commit saves the Inbox, tells clients an upgrade is coming, and execs the new binary in the same process with the kept descriptors and the manifest's descriptor. If exec fails, the old daemon carries on.
+      code: {path: internal/session/handoff.go, sym: handoffRun.commit}
+    - system: daemon
+      plain: The new daemon reads the record and takes the shells back.
+      tech: RunAdopted reads the manifest, checks its version, and adopt rebuilds each session and PTY from the kept descriptors (adoptSession, adoptPTY) and restores each emulator (applyHandoffPanes), with a fallback for what cannot be adopted.
+      code: {path: internal/session/handoff_adopt.go, sym: Daemon.adopt}
+    - system: client
+      plain: Your windows reconnect and show the same screens.
+      tech: A client dropped by the upgrade reconnects (beginDaemonReconnect), resumes on the new daemon and rehydrates every pane; a client on an older binary can follow the upgrade and re-exec itself (followUpgrade).
+      code: {path: internal/app/daemon_reconnect.go, sym: OS.resumeOnNewDaemon}
+
+- id: tml-render
+  title: A TML view is drawn and answered
+  plain: >
+    A script or an agent shows you a form written in TML. The daemon checks
+    it and hands it to your tuios window, which lays it out in terminal cells.
+    When you press a key or submit, the event goes back to the program that
+    waits.
+  steps:
+    - system: tml
+      plain: A program runs tuios tml show form.xml --wait.
+      tech: runTMLShow reads the document (XML or JSON), checks it locally, and calls tml-open; with --wait or events it keeps the connection and prints each event.
+      code: {path: cmd/tuios/tml_command.go, sym: runTMLShow}
+      feature: cmd-tml-show
+    - system: tml
+      plain: The daemon checks the document and opens a surface for it.
+      tech: verbTMLOpen parses and validates the document against the caller's limits (tml.Check), names the owner, places the surface in a pane or a popup, and streams events when asked.
+      code: {path: internal/session/tml_surface.go, sym: Daemon.verbTMLOpen}
+      feature: verb-tml-open
+    - system: tml
+      plain: The daemon sends the surface to the tuios windows that show the session.
+      tech: pushTMLSurface queues the surface payload to each attached client of the session that reads TML (tmlEnqueue, tmlDrain).
+      code: {path: internal/session/tml_surface.go, sym: Daemon.pushTMLSurface}
+    - system: tml
+      plain: Your window receives the surface.
+      tech: applyTMLSurface installs or patches the surface's view on its window, and arms a frame.
+      code: {path: internal/app/tml.go, sym: OS.applyTMLSurface}
+    - system: tml
+      plain: loom lays the document out in cells, in your theme's colours.
+      tech: loom.New builds a surface from the document with the tuios chrome palette mapped onto loom's roles (tmldraw.Palette) and the person's limits; renderTML draws it into the pane.
+      code: {path: internal/app/tml.go, sym: OS.renderTML}
+    - system: tml
+      plain: You press a key in the form.
+      tech: A key in a TML pane goes to TMLKey instead of a PTY; loom's view moves the focus or edits a field, and an action makes an event.
+      code: {path: internal/app/tml.go, sym: OS.TMLKey}
+    - system: tml
+      plain: The event goes to the daemon with proof that you sent it.
+      tech: The client calls tml-input with the surface id, the events, and its human nonce.
+      code: {path: internal/session/tml_surface.go, sym: Daemon.verbTMLInput}
+      feature: verb-tml-input
+    - system: tml
+      plain: The waiting program gets the value.
+      tech: The daemon writes each event on the tml-open stream of the program that waits; tuios tml show prints them as JSON lines (streamTMLEvents) and stops at the close event.
+      code: {path: cmd/tuios/tml_command.go, sym: streamTMLEvents}
