@@ -1,0 +1,167 @@
+id: toolkit
+rev: 9accc5c2f
+what: >
+  The toolkit is a set of small helper packages that the rest of tuios
+  shares. One writes a file in a single step, so a crash never leaves half
+  a file. One quotes a word for the shell. Others format sizes, durations
+  and counts the same way everywhere, keep one copy of common calls to
+  make the binary smaller, and build regular expressions only when they
+  are first used. You never see the toolkit, but every part of tuios uses
+  it.
+why: >
+  tuios is one binary with hundreds of commands, and every command starts
+  a new process. Two costs grow with the size of the code: the size of the
+  binary and the work done before main runs. Several toolkit packages
+  exist to keep those costs down, and a lint test keeps the code from
+  drifting back. The others exist so that one rule (how to quote, how to
+  write a file, how to edit a text field) lives in one place.
+how: |
+  ### Calls kept out of line
+  Since Go 1.25 and 1.26 the compiler inlines fmt.Errorf, json.Marshal and
+  json.Unmarshal at every call site, about 100 bytes of machine code per
+  call. tuios makes about 2,000 Errorf calls and about 900 JSON calls.
+  [errfmt.Errorf](code:internal/errfmt/errfmt.go#Errorf) and
+  [jsonx.Marshal](code:internal/jsonx/jsonx.go#Marshal) are the same
+  functions kept out of line, so every call shares one copy. A lint test
+  ([TestInlinedCallsGoOutOfLine](code:internal/lint/outline_test.go#TestInlinedCallsGoOutOfLine))
+  rejects the direct calls in every package the binary links. Another
+  test checks that the error strings follow the Go style rules.
+
+  ### One copy of the sort code
+  Each call of slices.SortFunc with a new element type compiles its own
+  copy of the sort algorithm, several kilobytes each.
+  [sortx.SortFunc](code:internal/sortx/sortx.go#SortFunc) keeps the
+  generic signature but sorts through one shared, non-generic copy. tuios
+  uses it on cold paths, where the small cost of the indirection does not
+  matter.
+
+  ### Work on first use
+  [lazyre.New](code:internal/lazyre/lazyre.go#New) returns a function that
+  compiles its regular expression the first time it is called. A pattern
+  compiled at package init costs every CLI command, even one that never
+  uses it. [tarpack](code:internal/tarpack/tarpack.go#Unpack) reads text
+  that a package embeds as a gzipped tar, such as the lessons and the
+  docs that the daemon serves, and unpacks it on first use. A program that
+  never reads the text pays only for its bytes in the file.
+
+  ### Safe writes
+  [atomicfile.Write](code:internal/atomicfile/atomicfile.go#Write) writes
+  to a temporary file in the same folder, sets its mode, optionally syncs
+  it, and renames it over the target. A rename in one folder is atomic, so
+  a reader sees the old file or the new one. With sync on, it also syncs
+  the folder, so the rename survives a power cut.
+  [WritePrivate](code:internal/atomicfile/atomicfile.go#WritePrivate)
+  writes with mode 0600. Saved pane history, host outboxes, trusted tapes
+  and pinned host keys all go through it.
+
+  ### One rule each
+  [shquote.Word](code:internal/shquote/shquote.go#Word) writes a string as
+  one word of a POSIX shell command, and every command tuios builds for a
+  shell, local or over SSH, quotes through it.
+  [oneline.Clip](code:internal/oneline/oneline.go#Clip) fits text into a
+  one-line message that leaves a pane, such as an agent's approval line,
+  and [Redact](code:internal/oneline/oneline.go#Redact) hides what looks
+  like a secret. [units.Bytes](code:internal/units/units.go#Bytes) and
+  [plural.Count](code:internal/plural/plural.go#Count) write sizes and
+  counts the same way in every message.
+  [textedit](code:internal/textedit/field.go#Line) holds the editing rules
+  for text fields, so a search prompt and a rename field delete a word the
+  same way. [pathroot.Within](code:internal/pathroot/pathroot.go#Within)
+  says whether a path is inside a folder by its name, without following
+  links.
+
+  ### Rules for the toolkit
+  The packages are small (from 18 to about 430 lines). Only oneline
+  imports another tuios package (lazyre), so any package can use them
+  without an import cycle.
+ties:
+  - to: daemon
+    dir: in
+    over: errfmt.Errorf, jsonx.Marshal
+    mode: sync
+    why: Every verb reply and error goes through the out-of-line helpers.
+    critical: false
+    code: {path: internal/errfmt/errfmt.go, sym: Errorf}
+  - to: sessions
+    dir: in
+    over: atomicfile.Write
+    mode: sync
+    why: Saved pane history is written in one step.
+    critical: false
+    code: {path: internal/session/scrollback_persist.go, sym: Session.saveOnePane}
+  - to: hosts
+    dir: in
+    over: shquote.Word
+    mode: sync
+    why: Commands for a remote shell are quoted with one rule.
+    critical: false
+    code: {path: internal/hostsetup/words.go, sym: shellJoin}
+  - to: agents
+    dir: in
+    over: oneline.Clip
+    mode: sync
+    why: Agent approval lines and reasons are clipped and redacted.
+    critical: false
+    code: {path: internal/agentproto/render.go, sym: StateLine}
+  - to: copy
+    dir: in
+    over: textedit.Line
+    mode: sync
+    why: Search prompts edit text with the shared rules.
+    critical: false
+    code: {path: internal/scrollback/browser.go, sym: Browser}
+  - to: cli
+    dir: in
+    over: lazyre.New, units.Bytes, plural.Count
+    mode: sync
+    why: Patterns built on first use keep every command's start short.
+    critical: false
+    code: {path: internal/lazyre/lazyre.go, sym: New}
+surfaces:
+  commands: []
+  keys: []
+  config: []
+  sidebar: []
+  features: []
+numbers:
+  - what: Binary saved by calling Errorf and JSON out of line
+    value: 272 KiB on linux/amd64
+    how: Stated in the out-of-line lint test at this rev, measured when the calls moved to errfmt and jsonx.
+  - what: Calls through the helpers at this rev
+    value: 2075 errfmt.Errorf, 940 jsonx calls, 145 lazyre patterns, 63 sortx sorts
+    how: grep over the Go files of the repository at this rev, tests included.
+  - what: Machine code of the toolkit packages in the tuios binary
+    value: 35 KB
+    how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+failure:
+  - when: "The process crashes during a file write."
+    then: "atomicfile has written only the temporary file."
+    recover: "The old file is whole. A sweep removes stale temporary files later."
+  - when: "A new call to fmt.Errorf or json.Marshal is added to a linked package."
+    then: "The out-of-line lint test fails."
+    recover: "Call errfmt.Errorf or jsonx.Marshal instead."
+history:
+  - {date: 2026-10-07, release: v0.9.0, what: "Regular expressions and colour tables are built on first use."}
+  - {date: 2026-10-13, release: v0.9.3, what: "Cold paths sort through one shared sort."}
+  - {date: 2026-10-13, release: v0.10.0, what: "Shared helpers for atomic writes, units and path checks."}
+  - {date: 2026-10-30, release: v0.12.0, what: "Embedded text is packed and unpacked on first use."}
+  - {date: 2026-11-05, release: v0.13.0, what: "Errorf and JSON calls go out of line through errfmt and jsonx."}
+  - {date: 2026-11-11, release: v0.13.0, what: "One shell quoting rule in shquote."}
+glossary:
+  - {term: Inlining, def: "The compiler copies a function's body into each caller. It is faster but makes the binary bigger."}
+  - {term: Out of line, def: "Called as a normal function, so all callers share one copy."}
+  - {term: Atomic write, def: "A write that a reader sees whole or not at all."}
+  - {term: Package init, def: "Code that Go runs for each package before main starts."}
+sequences:
+  - id: atomic-write
+    title: Write a file in one step
+    participants:
+      - {id: c, label: Caller, system: sessions}
+      - {id: a, label: atomicfile, system: toolkit}
+      - {id: fs, label: File system, system: toolkit}
+    steps:
+      - {from: c, to: a, msg: "Write(path, data)", code: {path: internal/atomicfile/atomicfile.go, sym: Write}}
+      - {from: a, to: fs, msg: CreateTemp in same dir}
+      - {from: a, to: fs, msg: "Chmod, Write, Sync", note: "Sync only when the caller asks."}
+      - {from: a, to: fs, msg: Rename over path, note: "Readers see the old file or the new one."}
+      - {from: a, to: fs, msg: sync the folder, note: "So the rename survives a power cut."}

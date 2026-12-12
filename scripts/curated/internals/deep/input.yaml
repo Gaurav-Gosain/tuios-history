@@ -187,6 +187,6 @@ sequences:
       - {id: lay, label: Layout, system: layout}
     steps:
       - {from: in, to: in, msg: leader key, note: "Prefix mode is on until the next key."}
-      - {from: in, to: reg, msg: Action(prefix, key), code: {path: internal/config/registry.go, sym: KeybindRegistry.Action}}
+      - {from: in, to: reg, msg: "Action(prefix, key)", code: {path: internal/config/registry.go, sym: KeybindRegistry.Action}}
       - {from: reg, to: in, msg: action name}
       - {from: in, to: lay, msg: run action, note: "For example a split or a workspace switch.", code: {path: internal/input/prefix_routing.go, sym: HandlePrefixCommand}}

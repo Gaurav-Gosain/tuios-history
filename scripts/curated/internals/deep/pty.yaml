@@ -153,7 +153,7 @@ sequences:
     steps:
       - {from: s, to: s, msg: build env and shell, note: "TERM, TUIOS_PANE_ID, token, OSC 133 rc.", code: {path: internal/session/session.go, sym: Session.buildEnvFor}}
       - {from: s, to: p, msg: SpawnTTY, code: {path: internal/ptyspawn/spawn.go, sym: SpawnTTY}}
-      - {from: p, to: k, msg: open PTY, set size}
+      - {from: p, to: k, msg: "open PTY, set size"}
       - {from: p, to: k, msg: start child, note: "EPERM: retry on a new PTY, up to 3 tries."}
       - {from: s, to: g, msg: startPTY, note: "reader, exit waiter, reply forwarder.", code: {path: internal/session/session.go, sym: PTY.startPTY}}
   - id: pane-read
@@ -166,6 +166,6 @@ sequences:
     steps:
       - {from: r, to: k, msg: poll, note: "Wakes on output or on a quiesce.", code: {path: internal/session/pty_gate_unix.go, sym: readGate.wait}}
       - {from: k, to: r, msg: up to 16 KiB}
-      - {from: r, to: r, msg: copy, append to ring, code: {path: internal/session/session.go, sym: PTY.appendToBuffer}}
+      - {from: r, to: r, msg: "copy, append to ring", code: {path: internal/session/session.go, sym: PTY.appendToBuffer}}
       - {from: r, to: q, msg: broadcast, code: {path: internal/session/session.go, sym: PTY.broadcast}}
       - {from: r, to: v, msg: vtChunk, code: {path: internal/session/session.go, sym: PTY.vtWriter}}

@@ -49,6 +49,9 @@ sequences:            # list, 1 to 3
       - {from: hook, to: daemon, msg: "under 30 chars", note: "optional, the long text", code: {path: ..., sym: ...}}
 ```
 
+Optional: refs, a list of {path, line, sym, why}. The site's md() uses it to
+put line numbers on backtick refs in how and failure.
+
 A code ref is {path, sym} or {path, grep, label}, as in flows.yaml, so
 internals.py can find the line. Every claim is checked against the code at
 rev. Public text only.
