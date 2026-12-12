@@ -1,0 +1,9 @@
+name = "tuios-history"
+compatibility_date = "2026-12-01"
+routes = [
+  { pattern = "history.tuios.dev", custom_domain = true }
+]
+
+[assets]
+directory = "./dist"
+not_found_handling = "404-page"

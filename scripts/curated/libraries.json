@@ -1,0 +1,15 @@
+{
+ "vt": "A terminal emulator in Go: it reads what a program writes and keeps the screen.",
+ "tml": "TML, a markup for terminal surfaces such as forms, tables and cards.",
+ "sketch": "Draws Mermaid diagrams as SVG in pure Go.",
+ "loom": "Draws TML documents into terminal cells.",
+ "plot": "Draws charts as terminal cells.",
+ "shot": "Renders a terminal screen to PNG, SVG, HTML or text.",
+ "swatch": "Reads the colour theme of your desktop.",
+ "progstatus": "The Program Status Protocol (OSC 7501): a program says if it is idle, working or done.",
+ "progresume": "The Program Resume Protocol (OSC 7577): a program says how to start it again.",
+ "trp": "The tuios remote protocol, a draft.",
+ "acp": "A Go client for the Agent Client Protocol.",
+ "harness": "Recognises coding-agent CLIs and reads their state.",
+ "nitpick": "Go analyzers for hygiene problems."
+}

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>tuios history: from the first commit to today</title>
+<meta name="description" content="The story of tuios, a terminal window manager, from its first commit to today. Fly through every week of its history, drawn in a terminal.">
+<meta name="theme-color" content="#11111b">
+<link rel="icon" href="img/tilly.svg" type="image/svg+xml">
+<link rel="preload" href="engine.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="preload" href="d/core.json" as="fetch" crossorigin>
+<link rel="preload" href="fonts/jbm.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body class="story">
+<canvas id="world" aria-hidden="true"></canvas>
+<a class="skip" href="#transcript">Skip to the full story as text</a>
+
+<header id="top">
+  <a class="brand" href="https://tuios.dev" aria-label="tuios.dev">
+    <img src="img/tilly.svg" alt="" width="34" height="34"><img class="wm" src="img/wordmark.svg" alt="tuios" height="22">
+  </a>
+  <span class="crumb">history</span>
+  <nav class="modes" aria-label="Mode">
+    <button id="m-story" aria-pressed="true" title="Story mode (s)">story</button>
+    <button id="m-explore" aria-pressed="false" title="Explore mode (e)">explore</button>
+  </nav>
+  <a class="try" href="https://tuios.dev/learn">try it in your browser &rarr;</a>
+</header>
+
+<section id="hero" aria-labelledby="hero-title">
+  <p class="kicker">the history of</p>
+  <h1 id="hero-title"><img src="img/wordmark.svg" alt="tuios" width="260" height="116"></h1>
+  <p class="tag">A terminal window manager that knows what your agents are doing.</p>
+  <p id="hero-facts" class="facts"></p>
+  <p class="how">Every block is one day of work. The taller the block, the more commits. Scroll to fly from the first commit to today.</p>
+  <p class="go"><button id="hero-start">start the story &darr;</button> <button id="hero-explore">explore everything</button></p>
+</section>
+
+<section id="story" class="pane" hidden aria-live="polite" aria-labelledby="story-title">
+  <div class="title"><span id="story-num">1/9</span><h2 id="story-title">Day one</h2><button id="story-read" class="read" aria-expanded="false">read more</button></div>
+  <div class="in">
+  <div class="body">
+    <img class="tilly" src="img/tilly.svg" alt="" width="44" height="44">
+    <div><div id="story-dates"></div><div id="story-text"></div></div>
+  </div>
+  <pre id="demo" aria-hidden="true" hidden></pre>
+  <dl id="story-stats" class="stats"></dl>
+  <div id="story-moments"></div>
+  <details id="story-deep"><summary>go deeper</summary><div id="story-deep-text"></div><ul id="story-refs"></ul></details>
+  <div class="nav">
+    <button id="prev" aria-label="Previous chapter">&larr; prev</button>
+    <span class="hint" id="hint">scroll to travel in time</span>
+    <button id="next" aria-label="Next chapter">next &rarr;</button>
+  </div>
+  </div>
+</section>
+
+<aside id="detail" class="pane" hidden aria-live="polite">
+  <div class="title"><h2 id="detail-title"></h2><button id="detail-close" aria-label="Close">esc</button></div>
+  <div id="detail-body" class="in"></div>
+</aside>
+
+<section id="explore" class="pane" hidden aria-label="Explore">
+  <div class="title"><h2>explore</h2><span class="hint">drag to orbit, scroll to zoom, click anything</span></div>
+  <div class="in">
+  <label class="search"><span>/</span><input id="q" type="search" placeholder="search commits, releases, people" autocomplete="off" spellcheck="false" aria-label="Search"></label>
+  <ol id="results" role="listbox" aria-label="Results"></ol>
+  <div id="charts"></div>
+  </div>
+</section>
+
+<footer id="bar">
+  <ol id="tabs" aria-label="Chapters"></ol>
+  <div id="scrub" aria-hidden="true"></div>
+  <div id="clock" aria-live="off"></div>
+</footer>
+
+<div id="keys" class="pane" hidden role="dialog" aria-label="Keyboard shortcuts">
+  <div class="title"><h2>keys</h2><button id="keys-close" aria-label="Close">esc</button></div>
+  <table>
+    <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>previous or next chapter</td></tr>
+    <tr><td><kbd>&uarr;</kbd> <kbd>&darr;</kbd> or scroll</td><td>move through time</td></tr>
+    <tr><td><kbd>space</kbd></td><td>play or pause</td></tr>
+    <tr><td><kbd>1</kbd>&ndash;<kbd>9</kbd></td><td>go to a chapter</td></tr>
+    <tr><td><kbd>e</kbd> <kbd>s</kbd></td><td>explore or story mode</td></tr>
+    <tr><td><kbd>/</kbd></td><td>search</td></tr>
+    <tr><td><kbd>w</kbd> <kbd>a</kbd> <kbd>s</kbd> <kbd>d</kbd> <kbd>q</kbd> <kbd>z</kbd></td><td>move the camera in explore mode</td></tr>
+    <tr><td><kbd>?</kbd></td><td>show this help</td></tr>
+  </table>
+</div>
+
+<div id="tip" role="tooltip" hidden></div>
+<main id="transcript" class="sr-only" tabindex="-1"><h1>tuios history</h1><!--TRANSCRIPT--></main>
+<noscript><style>.sr-only{position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;overflow:visible!important;padding:2rem;max-width:70ch}#world,#top,#hero,#story,#explore,#detail,#keys,#bar,.skip{display:none!important}html,body{overflow:auto!important;height:auto!important}</style></noscript>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

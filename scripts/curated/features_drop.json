@@ -1,0 +1,8 @@
+[
+ "NO splitting",
+ "Code Organization",
+ "Add `dist/` to `.gitignore`",
+ "Add issue labeler workflow",
+ "Add manual trigger option for nix update workflow",
+ "Multiple Bug Fixes"
+]

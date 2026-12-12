@@ -1,0 +1,323 @@
+{
+  "note": "Curated text. Every number in plain and deep was measured from git or the GitHub API on the date in data/story.json generated. The stats block of each chapter is computed by scripts/build.py.",
+  "chapters": [
+    {
+      "id": "day-one",
+      "title": "Day one",
+      "from": "2025-09-06",
+      "to": "2025-10-18",
+      "plain": [
+        "tuios started as one commit called init.",
+        "It is a window manager that lives inside a terminal.",
+        "You open many shells, and tuios draws them as windows you can move, tile and hide.",
+        "The first five version tags came on the first evening, about five minutes apart.",
+        "The repository got its first star 82 minutes after it was created.",
+        "Then it went mostly quiet for six weeks."
+      ],
+      "deep": "The first commit (9ce8fe6f8, 2025-09-06) already held a Bubble Tea program that drew windows over PTYs. Its go.mod lists Bubble Tea v2 and Lipgloss v2 betas, wish for an SSH server, and Charm's x/vt terminal emulator. Tags v0.0.1 to v0.0.5 were cut on the same evening, about five minutes apart, while the release pipeline was set up; only v0.0.5 has a GitHub release page. The repository was created at 18:13:51 UTC and the first star arrived at 19:35:35 UTC. September has 6 commits on main. On 2025-10-22 the emulator was vendored into internal/vt from a fork of x/vt, so that go install worked without a replace directive (2a39f7bec). That copy grew into tuios.dev/vt a year later.",
+      "refs": [
+        {
+          "label": "first commit: init",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/9ce8fe6f8"
+        },
+        {
+          "label": "v0.0.5, the first release page",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.0.5"
+        }
+      ],
+      "visual": "A dark screen. One cursor blinks, types 'init', and a single window frame unfolds from it. Five tiny tags pop out in a row, one every few seconds, then everything holds still for a long beat: the quiet six weeks."
+    },
+    {
+      "id": "launch-week",
+      "title": "Launch week",
+      "from": "2025-10-19",
+      "to": "2025-10-31",
+      "plain": [
+        "On 19 October people found tuios.",
+        "The first issue came that morning. It was about Unicode.",
+        "In the next seven days there were 21 releases, from v0.0.6 to v0.0.26.",
+        "New versions came out as fast as the fixes were ready.",
+        "tuios got scrollback, a vim-style copy mode and mouse support for full-screen apps.",
+        "You could now install it with Homebrew, the AUR, Nix or one curl command.",
+        "The first outside pull request, a Nix package, landed on 20 October.",
+        "v0.1.0 came out on 31 October."
+      ],
+      "deep": "The week of 2025-10-20 brought 475 stars and 21 tagged releases (v0.0.6 to v0.0.26, 20 to 26 October), each built by GoReleaser with 16 assets. Notable steps: a move from go-pty to xpty for cross-platform PTYs, direct ANSI generation and a style cache in the renderer (v0.0.14), a statically linked binary with no glibc dependency (v0.0.22), and in v0.0.23 a Cobra and Fang CLI with a full TOML config and an action dispatcher that decoupled keys from behaviour. SSH mode existed from the start of the week: v0.0.8 fixed keystroke forwarding for it. Issue #1 (Unicode) was opened on 2025-10-19; PR #4 by humaidq (Nix devshell and package) was the first outside contribution merged.",
+      "refs": [
+        {
+          "label": "issue #1: the first issue",
+          "url": "https://github.com/Gaurav-Gosain/tuios/issues/1"
+        },
+        {
+          "label": "PR #4: the first outside contribution",
+          "url": "https://github.com/Gaurav-Gosain/tuios/pull/4"
+        },
+        {
+          "label": "v0.0.23: CLI and TOML config",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.0.23"
+        },
+        {
+          "label": "release v0.1.0",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.1.0"
+        }
+      ],
+      "visual": "A release counter spins from v0.0.6 to v0.0.26 while a star counter races beside it. Each release drops a small sticker onto the window: scrollback, copy mode, mouse, SSH, a Homebrew mug, an Arch logo outline."
+    },
+    {
+      "id": "colour",
+      "title": "Colour and craft",
+      "from": "2025-11-01",
+      "to": "2025-11-30",
+      "plain": [
+        "November was about looks and feel.",
+        "tuios got more than 340 colour themes.",
+        "A theme changes the windows, and also the colours of the programs inside them.",
+        "Other people began to send changes, such as a dock you can move to the top.",
+        "tuios also learned to play back scripts of key presses, called tapes."
+      ],
+      "deep": "v0.2.1 (2 November) added 340+ themes from Gogh, iTerm2 and custom sources, routing ANSI colours 0 to 15 through the theme while 16 to 255 and truecolour pass through. v0.3.0 (5 November) moved from the Bubble Tea v2 betas to v2.0.0-rc.1 with keyboard enhancements; v0.3.1 went back to beta.6 the same day, because go install does not accept the replace directives the release candidate needed. v0.3.0 also carried PRs from Cjreek (configurable dock position) and cr2007 (issue templates, labeler, security policy). The tape script system was folded into the Bubble Tea message loop on 15 November, and a tape manager UI followed on 29 November. The week of 3 November brought 426 stars, the second launch wave.",
+      "refs": [
+        {
+          "label": "v0.2.1: 340+ themes",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.2.1"
+        },
+        {
+          "label": "v0.3.0: Bubble Tea v2 release candidate",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.3.0"
+        },
+        {
+          "label": "tape scripting joins tuios",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/a77b6809a"
+        }
+      ],
+      "visual": "The same window flips through themes like a flipbook: Tokyo Night, Dracula, Nord, Gruvbox, Catppuccin. The programs inside change colour with it."
+    },
+    {
+      "id": "sessions",
+      "title": "Sessions that survive",
+      "from": "2025-12-01",
+      "to": "2026-01-31",
+      "plain": [
+        "Before December, closing the terminal closed everything.",
+        "Now a small background program, the daemon, keeps your windows alive.",
+        "You can leave a session and come back to it later, like tmux.",
+        "Two people can attach to the same session at the same time.",
+        "Scripts can control tuios from outside.",
+        "tuios also runs in a web browser, and it can tile windows as a tree of splits.",
+        "All of this shipped on Christmas Day in v0.5.0.",
+        "In January, tuios learned to show pictures inside windows."
+      ],
+      "deep": "v0.4.0 (2 December) split the web terminal into its own tuios-web binary on the sip library and removed about 10 MB of embedded web assets from the repository. BSP tiling with manual splits landed on 15 December (v0.4.4). The daemon arrived on 18 December (982260095), together with native Windows support for daemon mode; remote control followed on 22 December and multi-client state sync on 23 December, the same day the imports moved from github.com/charmbracelet to charm.land. v0.5.0 (25 December) shipped persistent sessions, multi-client attach (also through ssh -p 2222 SESSION@host) and the remote control CLI. v0.6.0 (25 January) added experimental Kitty graphics, passed through to a compatible host terminal.",
+      "refs": [
+        {
+          "label": "v0.4.0: tuios-web on sip",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.4.0"
+        },
+        {
+          "label": "BSP tiling",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/31a5a668d"
+        },
+        {
+          "label": "the daemon arrives",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/982260095"
+        },
+        {
+          "label": "v0.5.0: persistent sessions",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.5.0"
+        },
+        {
+          "label": "v0.6.0: Kitty graphics",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.6.0"
+        }
+      ],
+      "visual": "A laptop lid closes and the windows fold into a small glowing box, the daemon. The lid opens and they unfold exactly as they were. A second cursor joins from another machine."
+    },
+    {
+      "id": "pause",
+      "title": "Pictures, then a pause",
+      "from": "2026-02-01",
+      "to": "2026-07-02",
+      "plain": [
+        "In March, tuios could play video inside a window.",
+        "It learned the Kitty keyboard rules, so keys reach programs exactly.",
+        "You could zoom one pane to full screen, and save and load layouts.",
+        "In April came hooks, which run your own commands when something happens.",
+        "Then, on 18 April, the commits stopped.",
+        "For 76 days nothing new reached the public history.",
+        "The stars kept coming anyway."
+      ],
+      "deep": "v0.7.0 (28 March) added video through mpv --vo=kitty, with shared-memory transfers that send a file reference instead of base64 pixels, the full Kitty keyboard protocol with push, pop and query, pane zoom, a layout prefix, OSC 4, OSC 52, synchronized output (mode 2026) and OSC 66 text sizing. Sixel passthrough was turned on and off again more than once on 28 March while clipping was worked out. April added a hooks system, session resurrection for crash recovery (4 April) and OSC 22 pointer shapes (13 April). The last commit before the gap is dated 2026-04-18 16:47 UTC; the next is 2026-07-03 20:40 UTC, a gap of 76 days. 114 people starred the repository during those 76 days.",
+      "refs": [
+        {
+          "label": "v0.7.0: video and Kitty keyboard",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.7.0"
+        },
+        {
+          "label": "hooks",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/4952bd95e"
+        },
+        {
+          "label": "session resurrection",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/7d0842675"
+        }
+      ],
+      "visual": "A video plays inside a tiny window, then the screen dims. A calendar strip scrolls past empty days. Small stars keep falling into a jar in the corner."
+    },
+    {
+      "id": "rebuild",
+      "title": "The return, and the agents",
+      "from": "2026-07-03",
+      "to": "2026-09-27",
+      "plain": [
+        "On 3 July the work came back, with a long list of fixes.",
+        "Then tuios found a new job.",
+        "People now run AI coding agents in their terminals, often many at once.",
+        "tuios learned to see them: which pane runs an agent, and whether it works, waits or is done.",
+        "It learned to reach your other machines and show their sessions too.",
+        "You could try it in a browser tab with no install.",
+        "tuios got a new line: a terminal window manager that knows what your agents are doing.",
+        "v0.8.0 shipped on 27 September."
+      ],
+      "deep": "3 July (UTC) opened with a hardening pass: daemon connState races and framing desync, serialized emulator access, bounded Kitty input from untrusted guests, a reused render canvas and a pprof endpoint; 5 July added synchronized output (DEC mode 2026) in the compositor and a guard against a client-triggered daemon crash. Agent state arrived on 9 August as a per-pane model and verb (PR #117), with a unified session, window and agent tree the same day, and auto-detection of agent CLIs on 10 August. A libghostty-vt backend for the emulator landed behind a build tag on 21 August, with a differential CI guardrail. Federation (one daemon listing several machines) started on 27 August, and on 18 September a window's process could run on another machine. On 23 September came a js/wasm build that runs tuios in a browser tab, an MCP server generated from the daemon's verb table, and headless agents over ACP. git counts 2,782 commits between the v0.7.0 and v0.8.0 tags.",
+      "refs": [
+        {
+          "label": "the return: daemon race fixes",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/f6276ed9e"
+        },
+        {
+          "label": "PR #117: agent state",
+          "url": "https://github.com/Gaurav-Gosain/tuios/pull/117"
+        },
+        {
+          "label": "libghostty-vt backend",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/df3901e2e"
+        },
+        {
+          "label": "federation",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/2926fa274"
+        },
+        {
+          "label": "tuios in a browser tab",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/475d8f9c1"
+        },
+        {
+          "label": "tuios mcp",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/1d15bdffc"
+        },
+        {
+          "label": "release v0.8.0",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.8.0"
+        }
+      ],
+      "visual": "Panes light up one by one with small status dots: working, waiting, done. A thin line runs out of the screen to a second machine, and its panes appear in the same sidebar."
+    },
+    {
+      "id": "agents",
+      "title": "Agents everywhere",
+      "from": "2026-09-28",
+      "to": "2026-10-31",
+      "plain": [
+        "v0.8.0 brought the most stars tuios ever got in one week.",
+        "October was the busiest month for pull requests.",
+        "Many new people sent fixes and features.",
+        "tuios got a cockpit: one screen to read and answer every agent.",
+        "Agents could send each other mail, and ask you questions in forms.",
+        "tuios could copy files between machines and follow your desktop theme live.",
+        "Parts of tuios became their own libraries that anyone can use."
+      ],
+      "deep": "The week of 28 September brought 765 stars, the record. v0.9.0 (8 October, 497 commits after v0.8.5) added OSC 7501 program status, split config files, paste buffers, attach -d, ssh agent forwarding into panes and glyph-rendered images for terminals with no graphics. v0.9.3 (14 October) added tuios cp: daemon-run, resumable, sha256-checked copies between hosts. v0.10.0 (16 October) followed Omarchy themes live with one file watch and published tuios.dev/vt as its own module (a 56,908-line move, 74ca2b8ac). TML, a markup for forms and dashboards that scripts and agents show to you, became tuios.dev/tml on 18 October; sketch, loom and plot followed. The agents view landed on 16 October and became the cockpit of v0.11.0 (25 October) with lock mode and git plugins pinned in plugins.lock. v0.11.1 and v0.12.0 carried security fixes, each written up in the release notes. October has 865 merged pull requests.",
+      "refs": [
+        {
+          "label": "release v0.9.0",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.9.0"
+        },
+        {
+          "label": "v0.9.3: tuios cp",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.9.3"
+        },
+        {
+          "label": "v0.10.0: Omarchy and tuios.dev/vt",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.10.0"
+        },
+        {
+          "label": "tuios.dev/tml",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/0acd41c7a"
+        },
+        {
+          "label": "the agents view",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/8e419ecd0"
+        },
+        {
+          "label": "v0.11.0: the agent cockpit",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.11.0"
+        },
+        {
+          "label": "release v0.12.0",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.12.0"
+        }
+      ],
+      "visual": "The single tuios box cracks into labelled blocks (vt, tml, sketch, loom, plot) that float out and orbit it. Mail envelopes fly between agent panes."
+    },
+    {
+      "id": "desktop",
+      "title": "A desktop app and a live daemon",
+      "from": "2026-11-01",
+      "to": "2026-11-30",
+      "plain": [
+        "tuios got a desktop app, called guios.",
+        "It draws the same sessions in a native window.",
+        "The daemon learned to upgrade itself while your programs keep running.",
+        "Agents got a task board that takes a card all the way to a pull request.",
+        "An agent could hand work to a helper agent and get the answer back by mail.",
+        "Each key press now costs about a fifth of what it did.",
+        "The busiest week in the whole history came in early November."
+      ],
+      "deep": "guios started on 4 November (33e53c27c) on MyGo, in process with the client model. The week of 2 November is the busiest in the history: 1,071 commits and 208 merged pull requests. The v0.13.0 tag exists but its release build failed, so v0.13.1 (15 November, 1,038 commits after v0.12.1) is the first 0.13 release: live daemon upgrade on macOS and Linux (tuios daemon upgrade hands the PTYs to the new build), a task board, child agents with mail replies, tuios hosts setup, user actions in config.toml, and cell-based frames that cut the cost of a typed key to about a fifth. Rex terminal integration landed on 12 November. From November, marmot, a Go compiler on MLIR and LLVM, used tuios as a real-world test program.",
+      "refs": [
+        {
+          "label": "guios starts",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/33e53c27c"
+        },
+        {
+          "label": "v0.13.1: live upgrades and the task board",
+          "url": "https://github.com/Gaurav-Gosain/tuios/releases/tag/v0.13.1"
+        }
+      ],
+      "visual": "A terminal window lifts off the screen and becomes a native desktop window, same panes, rounder corners. Behind it, the daemon swaps its engine mid-flight and no pane flickers."
+    },
+    {
+      "id": "wire",
+      "title": "A new wire and a phone",
+      "from": "2026-12-01",
+      "to": null,
+      "plain": [
+        "December began with a big clean-up of the code.",
+        "tuios got its own network language, called tuios:// (TRP).",
+        "It runs over QUIC, a fast modern way to send data.",
+        "tuios got a phone app for Android.",
+        "The marmot compiler, which builds tuios, had its first release.",
+        "The story is still being written."
+      ],
+      "deep": "On 30 November and 1 December, 20 commits, one per library or area, deleted the comments outside doc comments on exported API: about 180,000 lines out and 11,000 in. The trp module arrived on 4 December: a frame layer, QUIC and TLS-over-TCP transports, an SSH key proven over the TLS exporter, and stream routing by family with a paced bulk lane; on 5 December a tuios.proto schema, a zero-alloc codec from trpgen and conformance test vectors; a Python SDK on 12 December. The phone app moved onto the shared app core on 6 December, with an Android v1 on 7 December. marmot v0.1.0 was released on 6 December; 124 marmot commits mention tuios. A second desktop shell, guios2 on MyGo 1.0, started on 11 December.",
+      "refs": [
+        {
+          "label": "trp: the frame layer",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/0b110eca2"
+        },
+        {
+          "label": "trp: zero-alloc codec",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/42f3038b8"
+        },
+        {
+          "label": "the phone app on the shared core",
+          "url": "https://github.com/Gaurav-Gosain/tuios/commit/d50997a75"
+        },
+        {
+          "label": "marmot",
+          "url": "https://github.com/Gaurav-Gosain/marmot"
+        }
+      ],
+      "visual": "Packets shaped like tiny Tillys stream along a glowing wire from the desktop to a phone in someone's hand. The phone shows the same panes, the same status dots."
+    }
+  ]
+}

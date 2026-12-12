@@ -1,0 +1,248 @@
+[
+  {
+    "id": "docker",
+    "commit": "874fd1332",
+    "title": "First Dockerfile",
+    "plain": "On the first day, tuios can run in a container."
+  },
+  {
+    "id": "ssh-mode",
+    "commit": "f0f357427",
+    "title": "SSH input fixed",
+    "plain": "Keys now reach tuios when you connect over SSH.",
+    "tech": "The SSH server (wish) was in the first commit; this fix registers the input handler for SSH mode."
+  },
+  {
+    "id": "nix",
+    "commit": "85dd82f96",
+    "title": "Nix package",
+    "plain": "tuios can be installed with Nix.",
+    "tech": "Nix devshell and package, the first outside pull request (#4)."
+  },
+  {
+    "id": "scrollback",
+    "commit": "e289dc4ee",
+    "title": "Scrollback",
+    "plain": "You can scroll back through old output with keys and the mouse."
+  },
+  {
+    "id": "copy-mode",
+    "commit": "9eda832e4",
+    "title": "Vim copy mode",
+    "plain": "You can move, search and select text with vim keys."
+  },
+  {
+    "id": "aur",
+    "commit": "ba6ffcb46",
+    "title": "Arch Linux package",
+    "plain": "tuios is published to the AUR."
+  },
+  {
+    "id": "static",
+    "commit": "c19acb1b3",
+    "title": "A static binary",
+    "plain": "One file runs on any Linux, with no system libraries needed.",
+    "tech": "CGO off, no glibc dependency."
+  },
+  {
+    "id": "themes",
+    "tag": "v0.2.1",
+    "title": "340+ themes",
+    "plain": "tuios gets more than 340 colour themes.",
+    "tech": "ANSI 0 to 15 routed through the theme; 16 to 255 and truecolour pass through."
+  },
+  {
+    "id": "tapes",
+    "commit": "a77b6809a",
+    "title": "Tape scripts",
+    "plain": "tuios can play back scripts of key presses.",
+    "tech": "A tape parser and player inside the Bubble Tea loop."
+  },
+  {
+    "id": "web",
+    "commit": "ebb848cf1",
+    "title": "tuios in the browser",
+    "plain": "tuios runs in a web page through tuios-web.",
+    "tech": "A web terminal server; moved onto the sip library in v0.4.0."
+  },
+  {
+    "id": "bsp",
+    "commit": "31a5a668d",
+    "title": "BSP tiling",
+    "plain": "Windows tile as a tree of splits that you control."
+  },
+  {
+    "id": "daemon",
+    "commit": "982260095",
+    "title": "The daemon",
+    "plain": "A background program keeps your sessions alive when you leave.",
+    "tech": "Daemon mode with native Windows support; persistent sessions shipped in v0.5.0."
+  },
+  {
+    "id": "multi-client",
+    "commit": "93d62445d",
+    "title": "Many clients, one session",
+    "plain": "Two people can attach to the same session.",
+    "tech": "Multi-client state sync over channels."
+  },
+  {
+    "id": "remote-control",
+    "commit": "a670bdbd3",
+    "title": "Remote control",
+    "plain": "Scripts can send keys and commands to a running tuios."
+  },
+  {
+    "id": "kitty-graphics",
+    "commit": "2b7f62b7e",
+    "title": "Pictures in panes",
+    "plain": "Programs can show images inside a tuios window.",
+    "tech": "Kitty graphics protocol, passed through to the host terminal."
+  },
+  {
+    "id": "video",
+    "tag": "v0.7.0",
+    "title": "Video in a pane",
+    "plain": "You can watch a video inside tuios.",
+    "tech": "mpv --vo=kitty with shared-memory transfers."
+  },
+  {
+    "id": "hooks",
+    "commit": "4952bd95e",
+    "title": "Hooks",
+    "plain": "Your own commands run when something happens in tuios."
+  },
+  {
+    "id": "agent-state",
+    "commit": "8069838fe",
+    "title": "tuios sees agents",
+    "plain": "Each pane knows if an AI agent in it is working, waiting or done.",
+    "tech": "A per-pane agent state model and verb (PR #117)."
+  },
+  {
+    "id": "agent-detect",
+    "commit": "60f1b8f40",
+    "title": "Agents found on their own",
+    "plain": "tuios notices when you start an agent CLI in a pane."
+  },
+  {
+    "id": "ghostty-vt",
+    "commit": "df3901e2e",
+    "title": "A second terminal engine",
+    "plain": "tuios can use the engine under Ghostty to read terminal output.",
+    "tech": "libghostty-vt behind the ghostty build tag, with differential CI."
+  },
+  {
+    "id": "federation",
+    "commit": "2926fa274",
+    "title": "Other machines",
+    "plain": "One tuios lists the sessions of several machines.",
+    "tech": "Federation, listings first; remote processes followed on 18 September."
+  },
+  {
+    "id": "wasm",
+    "commit": "475d8f9c1",
+    "title": "tuios with no server",
+    "plain": "tuios runs in a browser tab, with nothing to install.",
+    "tech": "The standalone client compiled to js/wasm."
+  },
+  {
+    "id": "mcp",
+    "commit": "1d15bdffc",
+    "title": "An MCP server",
+    "plain": "AI tools can drive tuios through MCP.",
+    "tech": "Generated from the daemon's verb table."
+  },
+  {
+    "id": "tagline",
+    "commit": "946824d3c",
+    "title": "Brand and tagline",
+    "plain": "tuios gets its brand assets and README banner.",
+    "tech": null
+  },
+  {
+    "id": "herdr-plugins",
+    "commit": "742a56978",
+    "title": "Plugins",
+    "plain": "tuios can host plugins written for herdr."
+  },
+  {
+    "id": "tuios-cp",
+    "tag": "v0.9.3",
+    "title": "tuios cp",
+    "plain": "You can copy files between your machines with tuios.",
+    "tech": "Daemon-run, resumable, sha256-checked transfers."
+  },
+  {
+    "id": "vt-module",
+    "commit": "74ca2b8ac",
+    "title": "tuios.dev/vt",
+    "plain": "The terminal engine of tuios becomes a library anyone can use."
+  },
+  {
+    "id": "agents-view",
+    "commit": "8e419ecd0",
+    "title": "The agents view",
+    "plain": "One screen lists every agent and what it is doing."
+  },
+  {
+    "id": "tml",
+    "commit": "0acd41c7a",
+    "title": "TML",
+    "plain": "Scripts and agents can show you forms and dashboards.",
+    "tech": "tuios.dev/tml, a markup language library."
+  },
+  {
+    "id": "cockpit",
+    "tag": "v0.11.0",
+    "title": "The agent cockpit",
+    "plain": "Read and answer every agent from one place."
+  },
+  {
+    "id": "guios",
+    "commit": "33e53c27c",
+    "title": "The desktop app",
+    "plain": "guios shows tuios sessions in a native desktop window.",
+    "tech": "Started on MyGo, in process with the client model."
+  },
+  {
+    "id": "live-upgrade",
+    "tag": "v0.13.1",
+    "title": "Live daemon upgrades",
+    "plain": "The daemon moves to a new version while your programs keep running.",
+    "tech": "tuios daemon upgrade hands the panes to the new build on macOS and Linux."
+  },
+  {
+    "id": "trp",
+    "commit": "0b110eca2",
+    "title": "tuios:// (TRP)",
+    "plain": "tuios gets its own network protocol.",
+    "tech": "Frames over QUIC or TLS over TCP; SSH key proof over the TLS exporter."
+  },
+  {
+    "id": "mobile",
+    "commit": "d50997a75",
+    "title": "The phone app",
+    "plain": "tuios gets a phone app built on the shared app core."
+  },
+  {
+    "id": "android",
+    "commit": "4655bdd53",
+    "title": "Android v1",
+    "plain": "The first version of the Android app."
+  },
+  {
+    "id": "marmot-builds-tuios",
+    "marmot_commit": "625982205",
+    "title": "marmot builds tuios",
+    "plain": "The marmot Go compiler builds tuios and measures it.",
+    "tech": "Tier0 arm64 code 40% smaller: tuios dev __text 115.6 to 69.7 MB.",
+    "uncertain": "The earliest public marmot commit that reports a tuios build. Earlier work is not in the public history."
+  },
+  {
+    "id": "marmot-release",
+    "marmot_release": "v0.1.0",
+    "title": "marmot v0.1.0",
+    "plain": "marmot, a Go compiler that also builds tuios, has its first release.",
+    "tech": "Go compiled through MLIR and LLVM."
+  }
+]

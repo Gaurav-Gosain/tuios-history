@@ -1,0 +1,423 @@
+{
+ "v0.0.1": {
+  "title": "v0.0.1",
+  "summary": "The first tag, on the first evening. It has no release page."
+ },
+ "v0.0.2": {
+  "title": "v0.0.2",
+  "summary": "A second tag five minutes later, while the release pipeline was set up."
+ },
+ "v0.0.3": {
+  "title": "v0.0.3",
+  "summary": "Another tag from the first evening. No release page."
+ },
+ "v0.0.4": {
+  "title": "v0.0.4",
+  "summary": "The last tag before the first release page."
+ },
+ "v0.0.5": {
+  "title": "The first release",
+  "summary": "The first release with downloads for Linux, macOS and Windows.",
+  "features": [
+   "Builds for Linux, macOS and Windows"
+  ]
+ },
+ "v0.0.6": {
+  "title": "Launch day",
+  "summary": "tuios gets a prefix key for workspaces and windows, and automated releases.",
+  "features": [
+   "Prefix keys for workspaces and windows",
+   "Cross-platform PTYs",
+   "Automated releases"
+  ]
+ },
+ "v0.0.7": {
+  "title": "Install script",
+  "summary": "One curl command installs tuios on Linux and macOS.",
+  "features": [
+   "Install script",
+   "Faster input"
+  ]
+ },
+ "v0.0.8": {
+  "title": "SSH keys fixed",
+  "summary": "Keys now reach tuios in SSH mode. The Nix package arrives from an outside contributor.",
+  "features": [
+   "SSH mode input",
+   "Nix package"
+  ]
+ },
+ "v0.0.9": {
+  "title": "Word and line selection",
+  "summary": "You can select text by word or by line. Ctrl+B q quits.",
+  "features": [
+   "Word and line selection",
+   "Ctrl+B q to quit"
+  ]
+ },
+ "v0.0.10": {
+  "title": "Nushell fix",
+  "summary": "Output from nushell no longer clears by mistake."
+ },
+ "v0.0.11": {
+  "title": "Scrollback",
+  "summary": "You can scroll back through old output with keys and the mouse.",
+  "features": [
+   "Scrollback"
+  ]
+ },
+ "v0.0.12": {
+  "title": "Better selection",
+  "summary": "Selection and scrollback get faster and easier to use."
+ },
+ "v0.0.13": {
+  "title": "New PTY layer",
+  "summary": "tuios moves to xpty for its terminals and builds for Windows again."
+ },
+ "v0.0.14": {
+  "title": "Faster drawing",
+  "summary": "tuios caches styles and writes ANSI codes directly, so it draws faster.",
+  "features": [
+   "Style cache",
+   "Direct ANSI output"
+  ]
+ },
+ "v0.0.15": {
+  "title": "go install works",
+  "summary": "The terminal emulator moves inside tuios, so go install works."
+ },
+ "v0.0.16": {
+  "title": "Vim copy mode",
+  "summary": "You can move, search and select text with vim keys.",
+  "features": [
+   "Vim copy mode"
+  ]
+ },
+ "v0.0.17": {
+  "title": "Nix fix",
+  "summary": "The Nix package builds again."
+ },
+ "v0.0.18": {
+  "title": "Nix default package",
+  "summary": "The Nix flake gets a default package."
+ },
+ "v0.0.19": {
+  "title": "Copy mode fixes",
+  "summary": "Moving and selecting in vim copy mode works better."
+ },
+ "v0.0.20": {
+  "title": "Mouse in full-screen apps",
+  "summary": "Programs like vim and htop get your mouse clicks and pastes.",
+  "features": [
+   "Mouse forwarding",
+   "Paste"
+  ]
+ },
+ "v0.0.21": {
+  "title": "Arch Linux package",
+  "summary": "tuios is published to the AUR.",
+  "features": [
+   "AUR package"
+  ]
+ },
+ "v0.0.22": {
+  "title": "A static binary",
+  "summary": "The Linux build needs no system libraries."
+ },
+ "v0.0.23": {
+  "title": "Config file and new CLI",
+  "summary": "A full TOML config file, keys you can change, and a CLI with subcommands.",
+  "features": [
+   "TOML config",
+   "Custom keybindings",
+   "Cobra and Fang CLI",
+   "Shell completions"
+  ]
+ },
+ "v0.0.24": {
+  "title": "Homebrew",
+  "summary": "tuios can be installed with Homebrew.",
+  "features": [
+   "Homebrew tap"
+  ]
+ },
+ "v0.0.25": {
+  "title": "Packaging update",
+  "summary": "A change to the Nix update workflow."
+ },
+ "v0.0.26": {
+  "title": "Packaging update",
+  "summary": "The same Nix workflow change, released again."
+ },
+ "v0.1.0": {
+  "title": "v0.1.0",
+  "summary": "The first minor version. It adds an ASCII-only mode for terminals without special fonts.",
+  "features": [
+   "ASCII-only mode"
+  ]
+ },
+ "v0.2.0": {
+  "title": "v0.2.0",
+  "summary": "A tag with no release page. v0.2.1 followed the same day."
+ },
+ "v0.2.1": {
+  "title": "340+ themes",
+  "summary": "More than 340 colour themes. They also colour the programs inside your windows.",
+  "features": [
+   "340+ themes",
+   "Theme colours in programs",
+   "Windows stay on screen",
+   "Graceful shutdown"
+  ]
+ },
+ "v0.2.2": {
+  "title": "Layouts and borders",
+  "summary": "Tiling layouts, and settings for borders, buttons, scrollback and the cursor."
+ },
+ "v0.3.0": {
+  "title": "Bubble Tea v2 release candidate",
+  "summary": "tuios moves to the Bubble Tea v2 release candidate. The dock can move to the top.",
+  "features": [
+   "Bubble Tea v2.0.0-rc.1",
+   "Dock position"
+  ]
+ },
+ "v0.3.1": {
+  "title": "go install fix",
+  "summary": "tuios goes back to a Bubble Tea beta so that go install works."
+ },
+ "v0.3.2": {
+  "title": "Quit dialog",
+  "summary": "tuios asks before it quits."
+ },
+ "v0.3.3": {
+  "title": "Smoother resizing",
+  "summary": "Resizing with the mouse is smoother, and each workspace gets a welcome screen."
+ },
+ "v0.3.4": {
+  "title": "Choose your shell",
+  "summary": "You can set the shell that new windows start."
+ },
+ "v0.4.0": {
+  "title": "tuios-web",
+  "summary": "tuios-web serves tuios in a browser, on the sip library. Tapes get a manager, and keys can show on screen.",
+  "features": [
+   "tuios-web on sip",
+   "Tape manager",
+   "Show keys overlay"
+  ]
+ },
+ "v0.4.1": {
+  "title": "tuios-web install script",
+  "summary": "One command installs tuios-web."
+ },
+ "v0.4.2": {
+  "title": "tuios-web themes",
+  "summary": "tuios-web gets themes."
+ },
+ "v0.4.3": {
+  "title": "AUR fix",
+  "summary": "The two AUR packages no longer conflict."
+ },
+ "v0.4.4": {
+  "title": "BSP tiling",
+  "summary": "Windows tile as a tree of splits that you control.",
+  "features": [
+   "BSP tiling",
+   "Turn animations off"
+  ]
+ },
+ "v0.5.0": {
+  "title": "Persistent sessions",
+  "summary": "The biggest release so far. Sessions survive when you leave, many clients can share one, and scripts can control tuios.",
+  "features": [
+   "Persistent sessions",
+   "Multi-client attach",
+   "Remote control CLI",
+   "Native Windows daemon",
+   "Tape recording"
+  ]
+ },
+ "v0.5.1": {
+  "title": "Flags kept",
+  "summary": "New windows keep the flags you started tuios with."
+ },
+ "v0.6.0": {
+  "title": "Pictures in panes",
+  "summary": "Programs can show images with the Kitty graphics protocol. Cursor shapes come through.",
+  "features": [
+   "Kitty graphics",
+   "Terminal mode shortcuts",
+   "Cursor shapes"
+  ]
+ },
+ "v0.7.0": {
+  "title": "Video and Kitty keyboard",
+  "summary": "Watch video in a pane. Keys reach programs exactly. Zoom a pane, and save and load layouts.",
+  "features": [
+   "Video playback",
+   "Kitty keyboard protocol",
+   "Pane zoom",
+   "Layouts",
+   "Command palette"
+  ]
+ },
+ "v0.8.0": {
+  "title": "Agents",
+  "summary": "The largest release so far. tuios sees the coding agents in your panes, reaches your other machines and keeps sessions across restarts.",
+  "features": [
+   "Agent state",
+   "The Inbox",
+   "Agent mail",
+   "Other machines",
+   "MCP server",
+   "tmux shim"
+  ]
+ },
+ "v0.8.1": {
+  "title": "Hints and multifocus",
+  "summary": "Jump to text with hints, copy from many panes, and type into many panes at once.",
+  "features": [
+   "Hints mode",
+   "Multi copy mode",
+   "Multifocus"
+  ]
+ },
+ "v0.8.2": {
+  "title": "Scratch terminal",
+  "summary": "A scratch terminal, command keys, a file editor in the sidebar and file search.",
+  "features": [
+   "Scratch terminal",
+   "Command keys",
+   "File search"
+  ]
+ },
+ "v0.8.3": {
+  "title": "Picture-in-picture",
+  "summary": "Picture-in-picture panes, pane history, sixel images and image paste.",
+  "features": [
+   "Picture-in-picture",
+   "Sixel images",
+   "Image paste",
+   "xpanes"
+  ]
+ },
+ "v0.8.4": {
+  "title": "Fixes",
+  "summary": "Fixes for xpanes, the herdr socket and Homebrew."
+ },
+ "v0.8.5": {
+  "title": "herdr plugins",
+  "summary": "tuios runs plugins written for herdr, and shows the subagents of an agent.",
+  "features": [
+   "herdr plugins",
+   "Subagents"
+  ]
+ },
+ "v0.9.0": {
+  "title": "Program status",
+  "summary": "Any program can tell tuios what it is doing. The config can be many files, and your ssh agent follows you into panes.",
+  "features": [
+   "Program status (OSC 7501)",
+   "Split config",
+   "Paste buffers",
+   "ssh agent forwarding",
+   "Images without graphics"
+  ]
+ },
+ "v0.9.1": {
+  "title": "Fixes",
+  "summary": "Fixes for the daemon, reattach and themes."
+ },
+ "v0.9.2": {
+  "title": "Option keys and layouts",
+  "summary": "Better Option keys on macOS and support for non-US keyboard layouts.",
+  "features": [
+   "macOS Option keys",
+   "Keyboard layouts",
+   "Ten session colours"
+  ]
+ },
+ "v0.9.3": {
+  "title": "tuios cp",
+  "summary": "Copy files between your machines. Add a phone with a QR code.",
+  "features": [
+   "tuios cp",
+   "tuios transfers",
+   "tuios pair",
+   "tuios call"
+  ]
+ },
+ "v0.10.0": {
+  "title": "Omarchy and tuios.dev/vt",
+  "summary": "tuios follows your Omarchy theme live. The terminal engine becomes a Go library.",
+  "features": [
+   "Live Omarchy theme",
+   "Theme switch animation",
+   "tuios.dev/vt",
+   "tuios.dev/swatch"
+  ]
+ },
+ "v0.10.1": {
+  "title": "The reply editor and theme editor",
+  "summary": "Write long replies to agents with pastes and images. Edit a theme and see it live.",
+  "features": [
+   "Reply editor",
+   "Image paste",
+   "Theme editor",
+   "Keybind presets"
+  ]
+ },
+ "v0.11.0": {
+  "title": "The agent cockpit",
+  "summary": "One screen for every agent. Scripts and agents can show you forms. Plugins install from git.",
+  "features": [
+   "The agent cockpit",
+   "TML forms",
+   "Lock mode",
+   "Plugins from git"
+  ]
+ },
+ "v0.11.1": {
+  "title": "Security fixes",
+  "summary": "Three security fixes, each explained in the release notes, and more fixes."
+ },
+ "v0.12.0": {
+  "title": "Task board and quick look",
+  "summary": "A task board for agents, quick look for files, drag and drop between panes, and a tutor.",
+  "features": [
+   "Task board",
+   "Quick look",
+   "Drag and drop",
+   "tuios tutor"
+  ]
+ },
+ "v0.12.1": {
+  "title": "Fixes and agent names",
+  "summary": "Agent names in the rail, and fixes."
+ },
+ "v0.13.0": {
+  "title": "v0.13.0",
+  "summary": "This tag exists, but its release build failed, so nothing was published from it.",
+  "features": []
+ },
+ "v0.13.1": {
+  "title": "Live upgrades",
+  "summary": "The daemon upgrades while your programs keep running. Agents get a task board that runs itself and can hand work to helpers.",
+  "features": [
+   "Live daemon upgrade",
+   "Self-running task board",
+   "Child agents",
+   "Your own actions and menus",
+   "Faster frames"
+  ]
+ },
+ "v0.13.2": {
+  "title": "A better thread",
+  "summary": "Replying to agents is quicker, and the thread shows code, links and plans better."
+ },
+ "v0.13.3": {
+  "title": "Security fixes",
+  "summary": "Four security fixes, each explained in the release notes."
+ }
+}
