@@ -213,7 +213,14 @@ export function createUI(ctx) {
 
   // input
   const readBtn = document.getElementById('story-read');
-  readBtn.addEventListener('click', () => { const o = $('story').classList.toggle('open'); readBtn.setAttribute('aria-expanded', o); readBtn.textContent = o ? 'show less' : 'read more'; });
+  function setOpen(o) { $('story').classList.toggle('open', o); readBtn.setAttribute('aria-expanded', o); readBtn.textContent = o ? 'show less' : 'read more'; }
+  readBtn.addEventListener('click', () => setOpen(!$('story').classList.contains('open')));
+  // on a phone a tap on the short text opens it too
+  $('story').querySelector('.in').addEventListener('click', (ev) => { if (!$('story').classList.contains('open') && !ev.target.closest('a, button, summary') && readBtn.offsetParent) setOpen(true); });
+  // the grab bar: drag up to open the sheet, down to close it
+  const grab = $('story').querySelector('.grab'); let gy = null;
+  grab.addEventListener('pointerdown', (ev) => { gy = ev.clientY; grab.setPointerCapture(ev.pointerId); });
+  grab.addEventListener('pointerup', (ev) => { if (gy === null) return; const d = ev.clientY - gy; gy = null; setOpen(Math.abs(d) < 8 ? !$('story').classList.contains('open') : d < 0); });
   const cv = document.getElementById('world');
   let drag = null;
   const tip = document.getElementById('tip');
