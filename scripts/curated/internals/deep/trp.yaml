@@ -264,6 +264,17 @@ numbers:
     how: |-
       Same test, TCP carrier. On QUIC the p95 was 80-93 ms paced vs 101-102 ms unpaced. The paced lane moved 10.5-12.9 MB against 14.6-15.1 MB unpaced in the same time.
     rev: "9accc5c2f"
+  - metric: "Key to screen p95 on a 150 ms link with 1 % loss, trp-both vs ssh"
+    value: "4.3 vs 162.0"
+    unit: "ms"
+    how: |-
+      docs/perf.md, section 2026-12 TRP on an impaired link: the e2e/tui/wanbench harness, 100 keys, a 10 Mbit/s emulated link. trp-both is TRP with state sync and local echo prediction.
+    rev: "9accc5c2f"
+  - metric: "Bytes down for an 8 s, 500 KB/s flood on that link, trp-state vs ssh"
+    value: "0.15 vs 0.51"
+    unit: "MB"
+    how: "Same harness and section. State sync sends the screen, not every byte."
+    rev: "9accc5c2f"
 failure:
   - when: "The network drops for a minute"
     then: "Streams end. The client dials again with its resume token."
