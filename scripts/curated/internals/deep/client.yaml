@@ -159,15 +159,19 @@ numbers:
   - what: Decode of a packed screen snapshot, screen only
     value: 50 us, 24 KB on the wire
     how: Snapshot benchmarks in tuios.dev/vt/snapshot, go test -bench, Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
-failure: >
-  If the daemon socket closes, the client keeps the last screen and shows
-  that it waits for the daemon. A drop without a goodbye waits 6 seconds,
-  and a restart or upgrade waits daemon.reconnect_seconds. If no daemon
-  answers in time, the client exits and the panes are still in the daemon
-  if it is alive. A pane whose snapshot request fails subscribes from the
-  start of the replay ring instead. A panic on a client goroutine restores
-  the terminal before the process ends, so the shell after it does not
-  receive mouse reports as text.
+failure:
+  - when: "The daemon socket closes without a goodbye."
+    then: "The client keeps the last screen and shows that it waits for the daemon, for up to 6 seconds."
+    recover: "When a daemon answers, the client attaches again by itself. If none answers, the client exits and the panes are still in the daemon if it is alive."
+  - when: "The daemon restarts or is upgraded."
+    then: "It sends a goodbye first, and the client waits up to daemon.reconnect_seconds."
+    recover: "The client attaches to the new daemon and rebuilds its windows."
+  - when: "A pane's snapshot request fails."
+    then: "The client cannot prime that pane from a snapshot."
+    recover: "It subscribes from the start of the replay ring instead."
+  - when: "A client goroutine panics."
+    then: "crashexit restores the terminal before the process ends."
+    recover: "The shell after it does not receive mouse reports as text. Run tuios attach."
 history:
   - {date: 2025-12-16, what: "tuios became an importable library (pkg/tuios), and tuios-web used it."}
   - {date: 2026-09-22, release: v0.8.0, what: "One model builder for the SSH and web servers."}

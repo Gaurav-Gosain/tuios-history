@@ -106,20 +106,22 @@ numbers:
   - {what: "state push cost in the daemon", value: "45 us and 111 allocations to decode one push", how: "go test -bench GobStatePush -benchmem ./internal/session (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
   - {what: "state push on the wire", value: "6.3 KB for 1 window, 6.9 KB for 8, 8.7 KB for 32", how: "go test -bench WireKeystroke ./internal/session, state-push cases"}
   - {what: "time to save after a change", value: "2 s; later changes within 30 s", how: "resurrectionDirtyInterval and resurrectionInterval in internal/session/resurrection.go"}
-failure: >
-  If a client pushes a state built on an old version, the daemon merges it
-  and sends the result back; a push cannot bring back a window that was
-  closed. If a client's push names no window of the session, it is refused
-  and logged.
-
-  If the daemon dies, the last saved state is at most 2 to 30 s old. On the
-  next start the layout, folders and history come back; the shells are new
-  processes, and the session says it was restored. A saved file that cannot
-  be read is moved to an archive folder and the other sessions still load.
-
-  If two clients disagree about size, the daemon's window_size policy
-  decides, and the smaller client shows the part around the focused
-  cursor.
+failure:
+  - when: "A client pushes a state built on an old version."
+    then: "The daemon merges it and sends the result back. A push cannot bring back a window that was closed."
+    recover: "Nothing to do. Every client gets the merged state."
+  - when: "A client's push names no window of the session."
+    then: "The daemon refuses it and logs that."
+    recover: "The client gets the session state and draws it."
+  - when: "The daemon dies."
+    then: "The last saved state is at most 2 to 30 s old."
+    recover: "On the next start the layout, folders and history come back. The shells are new processes, and the session says it was restored."
+  - when: "A saved session file cannot be read."
+    then: "It is moved to an archive folder."
+    recover: "The other sessions still load."
+  - when: "Two clients of different sizes show one session."
+    then: "The daemon's window_size policy decides the pane sizes."
+    recover: "The smaller client shows the part around the focused cursor."
 history:
   - {date: 2025-12-18, release: v0.5.0, what: "Persistent sessions in the daemon: detach and attach."}
   - {date: 2026-04-04, release: v0.8.0, what: "Session resurrection after a crash."}

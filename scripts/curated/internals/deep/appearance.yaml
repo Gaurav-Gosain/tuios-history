@@ -1,0 +1,173 @@
+id: appearance
+rev: 9accc5c2f
+what: >
+  The appearance system sets how tuios looks: the colour theme, the accent
+  colour, the border shapes and glyphs, and the animation when the theme
+  changes. tuios ships 342 built-in themes, and you can import or edit
+  your own. With no theme, tuios takes its colours from your terminal. On
+  Omarchy it follows the desktop theme while it runs. A look bundles a
+  theme, a glyph set and settings, so you can share your setup.
+why: >
+  A terminal workspace is something people look at all day, and many care
+  how it looks. The theme must reach two places at once: the tuios chrome
+  (borders, sidebar, dock, notices) and the programs in the panes, which
+  draw with the 16 ANSI colours and the default foreground and background.
+  tuios gives each pane emulator the theme's colours, so a theme change
+  recolours both at the same moment. Built-in themes are compiled into a
+  compact table, so 342 themes cost little binary size and start time.
+how: |
+  ### Themes
+  [theme.Initialize](code:internal/theme/theme.go#Initialize) selects a
+  theme by id. The id none turns theming off and matches the host
+  terminal. The id omarchy, or an empty id, reads the Omarchy theme. Any
+  other id selects a built-in or custom theme. Built-in themes come from
+  iTerm2-Color-Schemes by way of bubbletint. A generator writes them into
+  [builtinTintTable](code:internal/theme/tints_gen.go#builtinTintTable)
+  and a colour table, instead of one Go value per theme. Custom themes are
+  JSON files in the themes folder
+  ([LoadCustomThemes](code:internal/theme/custom.go#LoadCustomThemes)),
+  and `tuios import-theme` converts other formats. Each change to the
+  active theme increments a generation counter, so caches that hold
+  colours know when to drop them.
+
+  ### Roles
+  The chrome does not read raw colours. It asks for roles:
+  [BorderFocusedWindow](code:internal/theme/theme.go#BorderFocusedWindow),
+  notification colours, dock colours and the
+  [Chrome](code:internal/theme/chrome.go#Chrome) roles for the sidebar and
+  panels. Each role comes from the theme, can be overridden in the config,
+  and is checked for contrast against its background
+  ([Readable](code:internal/theme/ui.go#Readable)). The accent is a colour
+  per window or per session, picked in a colour picker, and the roles that
+  follow the accent use it. Glyph sets change shapes: border corners,
+  separators and marks
+  ([GlyphSet](code:internal/theme/glyphs.go#GlyphSet)).
+
+  ### Applying a theme
+  The theme picker, the settings page, a config change and a look all end
+  in [applyTheme](code:internal/app/settings.go#OS.applyTheme). It calls
+  Initialize, then
+  [UpdateAllWindowThemes](code:internal/app/os_window.go#OS.UpdateAllWindowThemes)
+  sets each pane emulator's palette and default colours, and every window
+  is marked dirty. Programs that ask the terminal for its colours (OSC 10,
+  11 and 4) get the new values. A theme transition draws the change as a
+  growing circle or a fade over a few frames
+  ([applyThemeTransition](code:internal/app/theme_transition.go#OS.applyThemeTransition)).
+  The client then tells the daemon which theme it shows
+  ([noteThemeEvent](code:internal/app/theme_event.go#OS.noteThemeEvent)),
+  so tools that watch the daemon's events can match it.
+
+  The transition is short and the frame loop stops after it, so a theme
+  change costs nothing once it has finished. The theme editor works on a
+  scratch copy of the theme, so a preview never changes the file until
+  you save it.
+
+  ### Following the desktop
+  [tuios.dev/swatch](code:swatch/swatch.go#Palette) is a separate module
+  that reads a desktop theme as a palette with roles. Its Omarchy source
+  names the files that change when Omarchy switches theme, and a watcher
+  reads the palette again on a change. The app subscribes in
+  [startOmarchyFollow](code:internal/app/omarchy_follow.go#OS.startOmarchyFollow)
+  and applies each new palette in
+  [applyOmarchyPalette](code:internal/app/omarchy_follow.go#OS.applyOmarchyPalette).
+
+  ### Looks
+  A look is a shareable setup: a theme file, a glyph set and appearance
+  settings in one TOML block. `tuios look apply` checks the theme and
+  glyph set it carries
+  ([CheckLookTheme](code:internal/theme/look.go#CheckLookTheme)), writes
+  them to the config folder, and sets the config. `tuios look share`
+  builds a post for the gallery on tuios.dev.
+ties:
+  - to: vt
+    dir: out
+    over: UpdateThemeColors
+    mode: sync
+    why: Each pane emulator gets the theme's palette and default colours.
+    critical: true
+    code: {path: internal/app/os_window.go, sym: OS.UpdateAllWindowThemes}
+  - to: render
+    dir: out
+    over: MarkAllDirty, theme roles
+    mode: sync
+    why: Every frame reads colours through the role functions.
+    critical: true
+    code: {path: internal/app/settings.go, sym: OS.applyTheme}
+  - to: config
+    dir: in
+    over: appearance table, config watcher
+    mode: async
+    why: The theme, accent, glyphs and overrides come from the config, and a file change applies them live.
+    critical: false
+    code: {path: internal/config/watcher.go, sym: ThemeReloadStamp}
+  - to: daemon
+    dir: out
+    over: MsgClientTheme
+    mode: async
+    why: The daemon learns which theme each client shows.
+    critical: false
+    code: {path: internal/app/theme_event.go, sym: OS.noteThemeEvent}
+  - to: sidebar
+    dir: out
+    over: Chrome roles
+    mode: sync
+    why: The sidebar and panels draw with the chrome roles.
+    critical: false
+    code: {path: internal/theme/chrome.go, sym: CurrentChrome}
+surfaces:
+  commands: [cmd-theme, cmd-list-themes, cmd-import-theme, cmd-theme-export, cmd-theme-reload, cmd-look, cmd-look-apply, cmd-look-share, cmd-list-glyphs]
+  keys: [key-theme-picker, key-look-picker, key-set-accent, key-set-session-accent]
+  config: [cfg-appearance--theme, cfg-appearance--theme-light, cfg-appearance--theme-transition, cfg-appearance--theme-transition-duration, cfg-appearance--glyphs, cfg-appearance--border-style]
+  sidebar: []
+  features: [verb-list-themes]
+numbers:
+  - what: Built-in themes
+    value: "342"
+    how: Entries in builtinTintTable in internal/theme/tints_gen.go at this rev.
+  - what: Build the UI palette from the active theme
+    value: 111 ns, no allocations
+    how: BenchmarkUIPalette in internal/theme, go test -bench -benchmem. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Machine code of the appearance packages in the tuios binary
+    value: 474 KB
+    how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+failure:
+  - when: "The config names a theme that does not exist."
+    then: "tuios logs a warning."
+    recover: "tuios uses the default theme. Fix the name, or pick a theme in the theme picker."
+  - when: "A custom theme file does not parse."
+    then: "That file is skipped and reported."
+    recover: "The other themes still load. Fix the file and run tuios theme reload."
+  - when: "The Omarchy theme cannot be read."
+    then: "Theming stays off."
+    recover: "tuios uses the host terminal's colours."
+  - when: "A role colour has too little contrast against its background."
+    then: "tuios adjusts it."
+    recover: "The colour is readable without a config change."
+history:
+  - {date: 2025-11-01, what: "Themes from bubbletint, applied to the chrome and the panes."}
+  - {date: 2026-08-12, release: v0.8.0, what: "The window accent becomes a colour picker."}
+  - {date: 2026-08-23, release: v0.8.0, what: "Glyph sets change the shapes, not only the colours."}
+  - {date: 2026-09-25, release: v0.8.0, what: "Built-in themes come from a compact generated table."}
+  - {date: 2026-10-15, release: v0.10.0, what: "tuios follows the Omarchy theme live, and a theme change animates."}
+  - {date: 2026-10-17, release: v0.10.1, what: "Looks: apply and share a whole setup. A side sheet edits a theme."}
+glossary:
+  - {term: Theme, def: "A palette: 16 ANSI colours, a foreground, a background and a cursor colour."}
+  - {term: Role, def: "A named use of a colour in the chrome, such as the focused border."}
+  - {term: Accent, def: "A colour per window or session that some roles follow."}
+  - {term: Glyph set, def: "The characters tuios draws for borders, separators and marks."}
+  - {term: Look, def: "A shareable bundle of a theme, a glyph set and appearance settings."}
+sequences:
+  - id: theme-change
+    title: Pick a theme
+    participants:
+      - {id: ui, label: Theme picker, system: appearance}
+      - {id: th, label: theme package, system: appearance}
+      - {id: vt, label: Pane emulators, system: vt}
+      - {id: r, label: Compositor, system: render}
+      - {id: d, label: Daemon, system: daemon}
+    steps:
+      - {from: ui, to: th, msg: Initialize(id), note: "The generation counter moves on.", code: {path: internal/theme/theme.go, sym: Initialize}}
+      - {from: ui, to: vt, msg: UpdateThemeColors, note: "Every pane gets the new palette and defaults.", code: {path: internal/app/os_window.go, sym: OS.UpdateAllWindowThemes}}
+      - {from: ui, to: r, msg: MarkAllDirty}
+      - {from: r, to: r, msg: transition frames, note: "A circle or a fade, as theme_transition sets.", code: {path: internal/app/theme_transition.go, sym: OS.applyThemeTransition}}
+      - {from: ui, to: d, msg: MsgClientTheme, code: {path: internal/app/theme_event.go, sym: OS.noteThemeEvent}}

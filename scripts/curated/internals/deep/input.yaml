@@ -143,12 +143,13 @@ numbers:
   - what: Machine code of the input packages in the tuios binary
     value: 908 KB
     how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
-failure: >
-  When a binding takes a key that a program in a pane needs, the program
-  does not see the key. `tuios keybinds doctor` lists such keys, and
-  the send-prefix key sends the leader key itself to the pane. If a write
-  to the pane fails, tuios leaves terminal mode and shows window mode, so
-  the keyboard still works.
+failure:
+  - when: "A binding takes a key that a program in a pane needs."
+    then: "The program does not see the key."
+    recover: "Run tuios keybinds doctor to list such keys. The send-prefix key sends the leader key itself to the pane."
+  - when: "A write to the focused pane fails."
+    then: "tuios leaves terminal mode and shows window mode."
+    recover: "The keyboard still works. Pick another pane or close the broken one."
 history:
   - {date: 2025-10-20, what: "Window prefix mode: the leader key followed by a command key."}
   - {date: 2025-10-25, what: "Keybindings move to the TOML config."}

@@ -142,23 +142,28 @@ numbers:
   - {what: "fan-out of one output chunk", value: "0.50 us to 1 client, 0.72 us to 4, 1.8 us to 16, no allocations", how: "go test -bench PTYBroadcast -benchmem ./internal/session (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
   - {what: "state push from a client", value: "32 us to encode, 45 us and 111 allocations to decode", how: "go test -bench GobStatePush -benchmem ./internal/session"}
   - {what: "attach reply for a session of 8 windows", value: "17.5 us, 7.2 KB on the wire", how: "go test -bench WireAttach -benchmem ./internal/session"}
-failure: >
-  If a client dies, its connection goroutine ends, its subscriptions are
-  dropped and the other clients are told it left. Its panes keep running.
-
-  If a frame is too large or the read budget is full, the daemon skips the
-  body and answers with an error code; the connection stays usable. A panic
-  in a connection handler is recovered and closes only that connection.
-
-  If a pane's emulator faults again and again on some output, the daemon
-  freezes that pane's emulator instead of crashing, and the program keeps
-  running.
-
-  If the daemon itself stops, the programs in its panes stop with it, as in
-  any terminal that closes. Saved session state lets `tuios` bring the layout and working
-  folders back, and resume supported agents and programs, on the next start.
-  A stale socket is detected (nothing answers) and replaced. A live upgrade
-  that fails before the exec undoes each step and the old daemon carries on.
+failure:
+  - when: "A client dies or loses its connection."
+    then: "Its connection goroutine ends, its subscriptions are dropped, and the other clients are told it left. Its panes keep running."
+    recover: "Attach again with tuios attach."
+  - when: "A frame is too large, or the read budget is full."
+    then: "The daemon skips the body and answers with an error code. The connection stays usable."
+    recover: "Nothing to do. The client sends smaller frames or waits."
+  - when: "A connection handler panics."
+    then: "The panic is recovered, and only that connection closes."
+    recover: "The client reconnects."
+  - when: "A pane's emulator faults again and again on some output."
+    then: "The daemon freezes that pane's emulator instead of crashing. The program keeps running."
+    recover: "Close the pane, or restart the program in it."
+  - when: "The daemon itself stops."
+    then: "The programs in its panes stop with it, as in any terminal that closes."
+    recover: "Run tuios again. Saved state brings back the layout and folders, and resumes supported agents and programs."
+  - when: "A stale socket is left from a dead daemon."
+    then: "The next start finds that nothing answers on it."
+    recover: "The new daemon replaces the socket by itself."
+  - when: "A live upgrade fails before the exec."
+    then: "Each step is undone."
+    recover: "The old daemon carries on. Fix the new build and upgrade again."
 history:
   - {date: 2025-12-18, release: v0.5.0, what: "Daemon mode: sessions run in a background process, on Linux, macOS and native Windows."}
   - {date: 2026-07-04, release: v0.8.0, what: "Hardening pass: connection races, framing desync, goroutine leaks and a client-triggered crash fixed; panic recovery added."}

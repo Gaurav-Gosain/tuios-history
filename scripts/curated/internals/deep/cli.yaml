@@ -1,0 +1,176 @@
+id: cli
+rev: 9accc5c2f
+what: >
+  The CLI is every tuios command you type in a shell, from tuios new and
+  tuios attach to tuios send-keys and tuios set-config. The same binary
+  holds about 300 commands. Most of them connect to the daemon, ask it to
+  do one thing and print the answer, as text or as JSON with --json.
+  Scripts, editors and AI agents drive tuios through these commands, so
+  they are as much an interface as the keyboard.
+why: >
+  A terminal workspace is most useful when other programs can drive it:
+  a shell hook that names a window, an agent that opens a pane for a test
+  run, a script that lays out a project. One binary keeps the CLI and the
+  app at the same version, so a command never talks to a daemon from
+  another release without noticing. Each command maps to one daemon verb
+  with a JSON reply, so the CLI stays thin, and the same verbs serve the
+  phone app, the desktop app and plugins.
+how: |
+  ### Start
+  [main](code:cmd/tuios/main.go#main) first checks the name it was run
+  under. Started as tmux, it runs a tmux shim for tools that drive tmux
+  ([runAsTmux](code:cmd/tuios/tmux_commands.go#runAsTmux)). It also has
+  entry points for an SSH askpass helper and a process reaper. Then it
+  sets up the process (signals, the build identity, the server scope for
+  --server) and builds the command tree with
+  [newRootCommand](code:cmd/tuios/main.go#newRootCommand).
+
+  ### The command tree
+  Commands are cobra commands. The help and error output comes from a
+  trimmed copy of fang
+  ([fang.Execute](code:internal/fang/fang.go#Execute)) that leaves out the
+  man page generator and x/text, which saved 375 KB of binary.
+  [skillArgs](code:cmd/tuios/skill_args.go#skillArgs) turns `--skill NAME`
+  before the first subcommand into `--skill=NAME`, so the root command
+  reads the name as the flag's value and prints that skill for an agent.
+  The interface flags come from the config's option registry, one flag per
+  option
+  ([Interface.Register](code:internal/cliflags/cliflags.go#Interface.Register)).
+  They live in one package, so tuios, tuios ssh and tuios-web accept the
+  same overrides, and a new config option is a new flag with no extra
+  code.
+
+  ### Calling the daemon
+  A command that needs the daemon calls
+  [localVerb](code:cmd/tuios/diagnostics.go#localVerb). It dials the
+  socket, the first byte it sends is a JSON object, so the daemon treats
+  the connection as a verb connection, and
+  [VerbClient.CallWithTimeout](code:internal/daemonclient/client.go#VerbClient.CallWithTimeout)
+  sends one request with an id, a verb name and parameters and waits for
+  the reply with that id. A target such as host:session:window is
+  resolved first
+  ([resolveTarget](code:cmd/tuios/target.go#resolveTarget)), and a verb for
+  another machine travels through the host link. Most commands print the
+  reply as text, or as the raw JSON with --json.
+
+  ### Errors
+  A failed command explains itself. A
+  [diagnosticError](code:cmd/tuios/diagnostics.go#diagnosticError) has
+  three parts: what happened, the most likely cause, and the fix.
+  [explainVerbError](code:cmd/tuios/diagnostics.go#explainVerbError) maps
+  the daemon's error codes to these parts, so "the daemon is not running"
+  comes with the command that starts it. Each error carries an exit status, and
+  main exits with it, so scripts can test the result.
+
+  ### JSON output
+  With --json, a command prints the daemon's reply as it came, and an
+  error as a JSON object with success false and the error text, and the
+  exit status 1. Agents and scripts
+  read this form, so the reply shapes are the API. The same verbs answer
+  the desktop app, the phone app and plugins, which use the verb client
+  directly instead of starting a process.
+
+  ### Cost of a call
+  Each command is a new process. The Go runtime starts and runs the init
+  functions of every package in the binary before main, then the command
+  dials the socket and sends one request. With a warm page cache, the
+  whole round trip for a simple verb takes a few milliseconds more than
+  tuios --version. A command that reads the config file pays for a full
+  config parse as well.
+ties:
+  - to: daemon
+    dir: out
+    over: JSON verb request
+    mode: sync
+    why: Nearly every command is one verb call on the daemon socket.
+    critical: true
+    code: {path: internal/daemonclient/client.go, sym: VerbClient.CallWithTimeout}
+  - to: config
+    dir: out
+    over: get-config, set-config, list-options
+    mode: sync
+    why: Settings commands read and write the config through the option registry.
+    critical: false
+    code: {path: internal/config/options.go, sym: Option}
+  - to: hosts
+    dir: out
+    over: host-qualified target
+    mode: sync
+    why: A target on another machine is reached through the host link.
+    critical: false
+    code: {path: cmd/tuios/target.go, sym: resolveTarget}
+  - to: client
+    dir: out
+    over: localclient.New
+    mode: sync
+    why: tuios, tuios new and tuios attach start the TUI client.
+    critical: true
+    code: {path: internal/localclient/localclient.go, sym: New}
+  - to: agents
+    dir: in
+    over: tuios commands from agent hooks
+    mode: sync
+    why: Agents and their hooks drive tuios through the CLI.
+    critical: false
+    code: {path: cmd/tuios/skill_args.go, sym: skillArgs}
+surfaces:
+  commands: [cmd-tuios, cmd-new, cmd-attach, cmd-ls, cmd-get-config, cmd-set-config, cmd-list-options]
+  keys: []
+  config: []
+  sidebar: []
+  features: []
+numbers:
+  - what: Commands and daemon verbs in the feature index
+    value: 311 commands, 260 verbs
+    how: Features whose id starts with cmd- and verb- in the internals data at this rev.
+  - what: Package init before main
+    value: 231 init functions, about 5.7 ms and 1.7 MB allocated
+    how: GODEBUG=inittrace=1 on tuios --version, warm page cache, fifth run. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: tuios --version wall time
+    value: 8.6 ms on a quiet box, 12.9 ms under load
+    how: Median of 21 runs, isolated XDG folders, nice 10. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: A verb round trip (tuios ls, list-windows) against a scratch daemon
+    value: 14.8 ms median, about 2 ms more than --version in the same run
+    how: Median of 21 runs against a scratch daemon with one session, same load as the 12.9 ms --version run. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Machine code of the CLI packages in the tuios binary
+    value: 794 KB
+    how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+failure:
+  - when: "The daemon does not run."
+    then: "The command says so."
+    recover: "Run the command it gives, such as tuios new or tuios start-server."
+  - when: "The CLI and the daemon have different protocol versions."
+    then: "The command stops with a version mismatch error and sends no request."
+    recover: "Restart the daemon or upgrade it to the same version."
+  - when: "The daemon has too many connections."
+    then: "The command says that and exits."
+    recover: "Close idle clients or scripts, then run the command again."
+  - when: "A verb takes too long."
+    then: "The command ends at its timeout with an error."
+    recover: "The daemon keeps running. Run the command again."
+history:
+  - {date: 2025-10-20, what: "The first CLI with subcommands."}
+  - {date: 2025-10-25, what: "Commands move to cobra and fang, with a TOML config."}
+  - {date: 2026-07-18, release: v0.8.0, what: "Every degraded state is explained with a cause and a fix."}
+  - {date: 2026-09-09, release: v0.8.0, what: "A verb takes a host-qualified target."}
+  - {date: 2026-09-23, release: v0.8.1, what: "An opt-in tmux shim for tools that drive tmux."}
+  - {date: 2026-09-25, release: v0.8.0, what: "A trimmed copy of fang saves 375 KB of binary."}
+glossary:
+  - {term: Verb, def: "One named request to the daemon, with JSON parameters and a JSON reply."}
+  - {term: Target, def: "Where a command acts: a host, a session and a window, as host:session:window."}
+  - {term: tmux shim, def: "tuios run under the name tmux, so tools that drive tmux drive tuios."}
+  - {term: Diagnostic error, def: "An error with what happened, the cause and the fix."}
+sequences:
+  - id: verb-call
+    title: tuios list-windows
+    participants:
+      - {id: sh, label: Shell, system: cli}
+      - {id: cli, label: tuios process, system: cli}
+      - {id: d, label: Daemon, system: daemon}
+    steps:
+      - {from: sh, to: cli, msg: exec, note: "Runtime start and package init."}
+      - {from: cli, to: cli, msg: cobra parse, code: {path: cmd/tuios/main.go, sym: newRootCommand}}
+      - {from: cli, to: d, msg: dial socket, code: {path: cmd/tuios/diagnostics.go, sym: localVerb}}
+      - {from: cli, to: d, msg: "{id, verb, params}", note: "The first byte is {, so the daemon reads JSON verbs.", code: {path: internal/daemonclient/client.go, sym: VerbClient.CallWithTimeout}}
+      - {from: d, to: cli, msg: "{id, result}"}
+      - {from: cli, to: sh, msg: text or --json}

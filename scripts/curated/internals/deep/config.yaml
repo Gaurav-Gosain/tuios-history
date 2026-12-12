@@ -1,0 +1,185 @@
+id: config
+rev: 9accc5c2f
+what: >
+  The config system reads config.toml, the file where you set the theme,
+  the keys, the daemon options and about 400 other settings. tuios fills
+  every setting you leave out with its default, so a config file holds
+  only what you changed. When you save the file, running clients and the
+  daemon apply the change without a restart. You can also change settings
+  in the settings page or with tuios set-config, and tuios writes only the
+  keys you changed back to the file.
+why: >
+  A tool you use all day must be easy to adjust and must not lose your
+  edits. The config is the one place where a person states what they
+  want, so every part of tuios reads it through one parser and one set of
+  defaults. Live reload lets people try a setting and see it at once. A
+  config split over several files lets people keep machine-specific parts
+  apart, and a registry of options lets agents and scripts read and set
+  values with a type check.
+how: |
+  ### Parsing
+  [LoadUserConfig](code:internal/config/userconfig.go#LoadUserConfig)
+  finds tuios/config.toml in the XDG config folders. With no file, tuios
+  runs on the defaults. A file goes through
+  [ParseUserConfig](code:internal/config/userconfig.go#ParseUserConfig):
+  the TOML is decoded into
+  [UserConfig](code:internal/config/userconfig.go#UserConfig), each
+  section that the file leaves out is filled from
+  [DefaultConfig](code:internal/config/userconfig.go#DefaultConfig), keys
+  that the file leaves out inside a section are seeded from the defaults
+  and parsed again, and a profile can adjust values. Keys that tuios
+  cannot read become load warnings, which the client shows as a notice.
+  The parsed config keeps a baseline copy, so a later save can tell which
+  keys changed.
+
+  ### Several files
+  A config can name other files with include, and every *.toml file in
+  config.d beside config.toml is merged in
+  ([LoadLayered](code:internal/config/include.go#LoadLayered)). Each file
+  is a layer, and `tuios config files` and `tuios config origin` show
+  which file sets a key. A file that tuios cannot write, such as a link
+  into the Nix store, is treated as read-only, and the settings page then
+  applies changes to the session only.
+
+  ### Settings
+  The app does not read UserConfig on each frame. It copies what it needs
+  into [Settings](code:internal/config/settings.go#Settings), a plain value
+  with no pointers or maps, once per client
+  ([ApplyAppearanceConfig](code:internal/config/userconfig.go#ApplyAppearanceConfig)).
+  A server process with several remote clients gives each its own copy,
+  so one client's settings page does not change another client's screen.
+  The theme is the exception and is still one per process.
+
+  ### Live reload
+  A [Watcher](code:internal/config/watcher.go#Watcher) uses fsnotify on
+  the config file, every included file and config.d, and waits 200 ms
+  after the last event before it reloads, so an editor's several writes
+  cause one reload. The client watches through one hub per process
+  ([configWatchHub](code:internal/app/config_watch.go#configWatchHub)),
+  which also watches the themes and glyphs folders. The hub sends the new
+  config to the Update loop, and
+  [applyReloadedConfig](code:internal/app/command_palette.go#OS.applyReloadedConfig)
+  applies it: appearance settings, the theme when it changed, the dock,
+  the keybind registry and the key modes. The daemon has its own watcher
+  for the parts it owns: the [daemon] section, the [hosts] table and the
+  hooks
+  ([DaemonConfigFromUser](code:internal/session/daemon_user_config.go#DaemonConfigFromUser)).
+  A file that does not parse keeps the running config and shows the
+  error.
+
+  ### Writing
+  The settings page and set-config change the in-memory config, then
+  [RenderUserConfig](code:internal/config/save.go#RenderUserConfig)
+  computes the difference from the baseline and returns a function that
+  writes only those keys, into the file that set them. The write runs off
+  the Update loop, and two saves in flight are serialized.
+
+  ### Options for scripts and agents
+  The [Option](code:internal/config/options.go#Option) registry lists
+  every settable path with its type and allowed values. `tuios
+  list-options`, `tuios get-config` and `tuios set-config` and the
+  matching daemon verbs use it, so a script or an agent can change any
+  setting with a check instead of editing the file.
+ties:
+  - to: input
+    dir: out
+    over: KeybindRegistry.Reload
+    mode: sync
+    why: Keybindings, presets and the leader key come from the config.
+    critical: false
+    code: {path: internal/app/command_palette.go, sym: OS.applyReloadedConfig}
+  - to: appearance
+    dir: out
+    over: ApplyAppearanceConfig
+    mode: sync
+    why: The theme, accent, borders and glyphs are config values.
+    critical: false
+    code: {path: internal/config/userconfig.go, sym: ApplyAppearanceConfig}
+  - to: daemon
+    dir: out
+    over: DaemonConfigFromUser
+    mode: async
+    why: The daemon reads its own section, the hosts and the hooks, and follows file changes.
+    critical: false
+    code: {path: internal/session/daemon_hosts.go, sym: Daemon.onConfigFileChanged}
+  - to: client
+    dir: out
+    over: ConfigReloadedMsg
+    mode: async
+    why: A file change reaches each client's Update loop as one message.
+    critical: false
+    code: {path: internal/app/config_watch.go, sym: configWatchHub.deliver}
+  - to: cli
+    dir: in
+    over: get-config, set-config, list-options
+    mode: sync
+    why: The CLI reads and writes settings through the option registry.
+    critical: false
+    code: {path: internal/config/options.go, sym: Option}
+surfaces:
+  commands: [cmd-config, cmd-config-edit, cmd-config-files, cmd-config-origin, cmd-config-path, cmd-config-reset, cmd-get-config, cmd-set-config, cmd-list-options]
+  keys: [key-reload-config, key-settings-sidebar]
+  config: [cfg-appearance--max-fps, cfg-daemon--log-level]
+  sidebar: []
+  features: [verb-apply-config, verb-list-options]
+numbers:
+  - what: Config keys in the feature index
+    value: 400 in all, 168 of them owned by the config system
+    how: Features whose id starts with cfg- in the internals data at this rev. The other keys belong to the system they configure.
+  - what: Parse a config file that sets every key to its default
+    value: 4.3 ms, 0.95 MB, 12.8 thousand allocations
+    how: A local benchmark of ParseUserConfig on MarshalUserConfig(DefaultConfig()), go test -bench -benchmem -count 3, not committed. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Build the defaults
+    value: 54 us, 853 allocations
+    how: A local benchmark of DefaultConfig, same run. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Build the keybind registry from the default config
+    value: 1.5 ms, 9.4 thousand allocations
+    how: A local benchmark of NewKeybindRegistry, same run. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+  - what: Reload debounce
+    value: 200 ms after the last file event
+    how: configDebounce in internal/config/watcher.go at this rev.
+  - what: Machine code of the config packages in the tuios binary
+    value: 722 KB
+    how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
+failure:
+  - when: "The config file does not parse."
+    then: "It is not applied. The running config stays."
+    recover: "tuios shows the parse error. Fix the file and save it again."
+  - when: "A key tuios cannot read is in the file."
+    then: "It becomes a warning."
+    recover: "The default applies for that key."
+  - when: "The config folder cannot be watched."
+    then: "tuios logs that."
+    recover: "Edits need a restart of the client and the daemon."
+  - when: "The config file is read-only, such as a link into the Nix store."
+    then: "The settings page applies changes to the session only, and tuios says so once."
+    recover: "Change the source file of the config instead."
+history:
+  - {date: 2025-10-25, what: "The config moves to TOML."}
+  - {date: 2026-04-04, release: v0.8.0, what: "The config file reloads live with fsnotify."}
+  - {date: 2026-08-20, release: v0.8.0, what: "An option registry lets agents and scripts read and set any setting."}
+  - {date: 2026-08-27, release: v0.8.0, what: "Settings are a copy per client, so one client's settings page stops at that client."}
+  - {date: 2026-10-05, release: v0.9.0, what: "tuios config browse and help -i explorers."}
+  - {date: 2026-10-07, release: v0.9.0, what: "A config can split over include files and config.d."}
+  - {date: 2026-11-30, what: "One table of TUIOS_ environment variables, with a generated docs page."}
+glossary:
+  - {term: Default, def: "The value tuios uses for a key that the config file leaves out."}
+  - {term: Layer, def: "One file of a config that is split over several files."}
+  - {term: config.d, def: "The folder beside config.toml whose .toml files tuios merges in."}
+  - {term: Baseline, def: "The config as loaded, kept so a save writes only the changed keys."}
+  - {term: Option registry, def: "The list of every settable config path with its type."}
+sequences:
+  - id: reload
+    title: Save config.toml in an editor
+    participants:
+      - {id: fs, label: Editor and file, system: config}
+      - {id: w, label: Watcher, system: config}
+      - {id: app, label: Client, system: client}
+      - {id: d, label: Daemon, system: daemon}
+    steps:
+      - {from: fs, to: w, msg: fsnotify Write, note: "The watcher waits 200 ms for more events.", code: {path: internal/config/watcher.go, sym: Watcher}}
+      - {from: w, to: w, msg: ReloadConfig, note: "Parse, fill defaults, collect warnings."}
+      - {from: w, to: app, msg: ConfigReloadedMsg, code: {path: internal/app/config_watch.go, sym: configWatchHub.deliver}}
+      - {from: app, to: app, msg: applyReloadedConfig, note: "Appearance, theme, dock, keybinds, key modes.", code: {path: internal/app/command_palette.go, sym: OS.applyReloadedConfig}}
+      - {from: fs, to: d, msg: fsnotify Write, note: "The daemon's own watcher.", code: {path: internal/session/daemon_hosts.go, sym: Daemon.onConfigFileChanged}}
+      - {from: d, to: d, msg: DaemonConfigFromUser, note: "Daemon section, hosts and hooks."}

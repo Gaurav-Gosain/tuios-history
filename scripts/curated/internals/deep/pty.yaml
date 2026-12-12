@@ -111,23 +111,22 @@ numbers:
   - {what: "memory per extra idle pane in the daemon", value: "about 0.8 MB RSS", how: "three more sessions of one idle /bin/sh pane raised VmRSS from 21.6 to 24.0 MB"}
   - {what: "one read through the daemon's output path", value: "1.3 us with no client, 1.5 us with one, 1.6 us with four; no allocations", how: "go test -bench PTYOutputChunk -benchmem ./internal/session (Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box)"}
   - {what: "graphics scan of each read", value: "67 ns per 128 bytes, 0.75 us per 16 KiB", how: "go test -bench PTYOutputScan ./internal/session"}
-failure: >
-  If the kernel refuses the terminal grab, ptyspawn retries on a new PTY and
-  reports a failure only after three attempts, so the pane shows an error
-  instead of an empty shell.
-
-  If the program exits, the reader sees end of file, the exit waiter records
-  the code and signal, and the pane closes or stays with its status shown.
-  If the program ignores the hang-up when you close its pane, it is killed
-  after one second.
-
-  If a client stops reading, its queue for the pane fills and it is cut off
-  from that stream (gapped). The program keeps running at full speed and
-  the client catches up from a snapshot. Only graphics output waits for
-  slow screens, and never more than 250 ms per hold.
-
-  If the emulator panics on some byte sequence, the daemon freezes that
-  pane's emulator and keeps the PTY and its program alive.
+failure:
+  - when: "The kernel refuses the terminal grab."
+    then: "ptyspawn retries on a new PTY, up to three attempts."
+    recover: "After the third failure the pane shows an error instead of an empty shell. Open a new pane."
+  - when: "The program in the pane exits."
+    then: "The reader sees end of file, and the exit waiter records the code and the signal."
+    recover: "The pane closes, or stays with its status shown, as the config says."
+  - when: "The program ignores the hang-up when you close its pane."
+    then: "The daemon waits one second."
+    recover: "Then it kills the program."
+  - when: "A client stops reading a pane's output."
+    then: "Its queue for the pane fills, and it is cut off from that stream (gapped). The program keeps running at full speed."
+    recover: "The client catches up from a snapshot. Only graphics output waits for slow screens, at most 250 ms per hold."
+  - when: "The emulator panics on some byte sequence."
+    then: "The daemon freezes that pane's emulator."
+    recover: "The PTY and its program stay alive."
 history:
   - {date: 2025-09-06, release: v0.0.5, what: "Every pane runs on a PTY from the first releases; the client owns them."}
   - {date: 2025-12-18, release: v0.5.0, what: "The daemon owns the PTYs; Windows panes run on ConPTY."}

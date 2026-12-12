@@ -123,13 +123,16 @@ numbers:
   - what: Machine code of the layout packages in the tuios binary
     value: 522 KB
     how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
-failure: >
-  If two clients change the same workspace at once, the daemon keeps the
-  first tree and refuses the older one. The refused client then receives
-  the session state and draws the kept tree. If a mouse release never
-  arrives, the drag ends by itself and the pending pane resizes run. A
-  pane too small for a split is not split, and the split command does
-  nothing.
+failure:
+  - when: "Two clients change the same workspace at once."
+    then: "The daemon keeps the newer tree and refuses the older one."
+    recover: "The refused client receives the session state and draws the kept tree."
+  - when: "A mouse release never arrives during a drag."
+    then: "The drag ends by itself."
+    recover: "The pending pane resizes run."
+  - when: "A pane is too small to split."
+    then: "The split command does nothing."
+    recover: "Make the pane bigger, or close another pane."
 history:
   - {date: 2025-12-15, what: "The split tree, with manual split controls."}
   - {date: 2026-04-04, release: v0.8.0, what: "Scrolling columns, after the niri window manager."}

@@ -108,13 +108,16 @@ numbers:
   - {what: "scrolling throughput", value: "210 MB/s with scrollback, 272 MB/s on the alternate screen", how: "go test -bench EmulatorScrollThroughput ./vt"}
   - {what: "kitty graphics and sixel", value: "371 MB/s of kitty APC data, sixel decode 175 MB/s", how: "go test -bench 'WriteKittyAPC|DecodeSixel' ./vt"}
   - {what: "snapshot of one screen for an attaching client", value: "24 KB on the wire packed (148 KB unpacked), 50 us to decode", how: "go test -bench WireTerminalStateApply ./internal/session, palette screen-only case"}
-failure: >
-  A byte sequence the emulator does not know is ignored, as in a real
-  terminal. The buffer for one OSC, DCS or APC string has a cap, so a huge
-  string cannot grow memory without bound. If a handler panics, the daemon catches it, counts the fault
-  and, after repeated faults, freezes that pane's emulator: the program
-  keeps running, the pane stops updating in the daemon's copy, and the
-  client's copy keeps drawing the live stream.
+failure:
+  - when: "A byte sequence the emulator does not know arrives."
+    then: "It is ignored, as in a real terminal."
+    recover: "Nothing to do."
+  - when: "An OSC, DCS or APC string is very long."
+    then: "The buffer for one string has a cap, so memory does not grow without bound."
+    recover: "The string is cut at the cap."
+  - when: "A handler panics on some input."
+    then: "The daemon catches it and counts the fault. After repeated faults it freezes that pane's emulator."
+    recover: "The program keeps running, and the client's copy keeps drawing the live stream."
 history:
   - {date: 2025-10-22, what: "The vt package is vendored into tuios from a fork of Charm's x/vt, so go install works."}
   - {date: 2025-11-06, what: "Scrollback soft wrapping for resize."}

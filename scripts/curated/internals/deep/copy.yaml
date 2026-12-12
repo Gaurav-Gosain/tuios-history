@@ -134,11 +134,16 @@ numbers:
   - what: Machine code of the copy packages in the tuios binary
     value: 556 KB
     how: go tool nm -size on the linux/amd64 binary, symbols mapped to files with addr2line and to systems by path. Intel i7-10700, linux/amd64, GOMAXPROCS=6, nice 10, with other jobs on the box.
-failure: >
-  When the outer terminal does not support OSC 52 and no native tool is
-  found, the yank still goes to the paste buffers, and you can paste it in
-  tuios. A paste buffer write that fails goes to the log, and the clipboard
-  write still happens. A search that reaches 1000 matches stops there.
+failure:
+  - when: "The outer terminal has no OSC 52 and no native clipboard tool is found."
+    then: "The system clipboard does not change."
+    recover: "The yank is still in the paste buffers. Paste it in tuios with the paste buffer key."
+  - when: "A paste buffer write to the daemon fails."
+    then: "The failure goes to the log."
+    recover: "The clipboard write still happens."
+  - when: "A search finds more than 1000 matches."
+    then: "The search stops at 1000."
+    recover: "Type more of the query to narrow it."
 history:
   - {date: 2025-10-24, what: "Copy mode split into motions, search, visual selection and handlers."}
   - {date: 2026-02-24, release: v0.8.0, what: "The scrollback browser, with one block per command from OSC 133 marks."}

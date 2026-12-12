@@ -108,14 +108,19 @@ numbers:
   - {what: "compose with one of nine windows changed", value: "0.42 ms (1.6 ms with all nine changed)", how: "go test -bench CompositorGetCanvas ./internal/app"}
   - {what: "full-screen flood frame, 207 by 55", value: "about 140 KB written per frame", how: "go test -bench ClientFrame ./internal/app, bytes/frame metric"}
   - {what: "frame writer", value: "745 MB/s, 2 allocations per frame", how: "go test -bench PostRenderWriterFrame ./internal/app"}
-failure: >
-  A panic while composing is recovered: the client shows a crash view with
-  the log path, and your terminal is not left in a broken mode. If the
-  terminal is slow to read, frames queue in the writer and later frames
-  replace the screen state, so the picture catches up. If a pane's emulator
-  is busy with a burst, the renderer draws with the cursor it saw last
-  instead of waiting. When you suspend tuios or run a program on the full
-  terminal, the screen is released and fully redrawn when tuios comes back.
+failure:
+  - when: "Composing a frame panics."
+    then: "The panic is recovered. The client shows a crash view with the log path."
+    recover: "Your terminal is not left in a broken mode. Restart the client to attach again."
+  - when: "The terminal is slow to read."
+    then: "Frames queue in the writer, and later frames replace the screen state."
+    recover: "The picture catches up by itself."
+  - when: "A pane's emulator is busy with a burst of output."
+    then: "The renderer draws with the cursor it saw last instead of waiting."
+    recover: "The next frame shows the new state."
+  - when: "You suspend tuios or run a program on the full terminal."
+    then: "The screen is released."
+    recover: "tuios redraws the whole screen when it comes back."
 history:
   - {date: 2025-09-06, release: v0.0.5, what: "Panes drawn as lipgloss layers by Bubble Tea's renderer."}
   - {date: 2026-01-18, release: v0.6.0, what: "Kitty graphics from a pane reach the host terminal."}
