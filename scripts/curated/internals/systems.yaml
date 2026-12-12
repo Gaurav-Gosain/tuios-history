@@ -164,7 +164,7 @@
     Unicode placeholders, and sixel decoded into marker cells that scroll with
     the text. A build with -tags ghostty swaps in libghostty-vt behind the same
     vt.Terminal interface. vt/snapshot serializes the whole state (grid, modes,
-    pen, charset, title stack, up to 1000 scrollback rows) so a client can be
+    pen, charset, title stack, 1000 scrollback rows by default) so a client can be
     brought to the daemon's picture. In a daemon session the bytes are parsed
     twice: once by the daemon (which answers the program's queries) and once by
     each client (whose replies are dropped).
@@ -1058,7 +1058,7 @@
     and TypeScript SDKs. The server proves an Ed25519 key that the client pins
     (SHA256 of the public key); clients prove keys or agent tokens. A dropped
     client resumes its attach with the pane output that came while it was
-    away; the server holds a session for 24 hours by default. Experimental and
+    away, with a resume token that lasts 24 hours. Experimental and
     off until tuios server --listen.
   runs: "tuios server runs beside the daemon; clients run in tuios connect."
   dataflow: "In: QUIC streams. Out: attach frames, verb calls and file copies to the daemon."
@@ -1091,9 +1091,9 @@
   tech: >
     A copy is a job in the daemon where it started (transfer.go); it reaches
     another machine's disk through that machine's daemon with the file verbs.
-    Bytes ride bulk streams: 64 KiB frames in a second write lane that waits
-    for ordinary frames, under a credit window of twice the bytes of the
-    shortest round trip (256 KiB to 16 MiB). Each file goes through a part file
+    Bytes ride bulk streams in 64 KiB frames (internal/federation/bulk.go),
+    under a credit window of twice the measured bandwidth-delay product,
+    from 256 KiB to 16 MiB. Each file goes through a part file
     with sha256 checks and a rename; unfinished jobs are journaled and resume
     after a restart. Writes from a link go through an os.Root at the home
     folder with a deny list.
@@ -1168,7 +1168,7 @@
     that feeds each pane's stream into tuios.dev/vt (appui/termview).
     tuios gui-bridge (internal/guibridge) runs a client with no screen and
     hands the layout as JSON and pane bytes as binary frames to a separate
-    renderer. guios2 is a second shell on MyGo 1.0, started in December 2026.
+    renderer. guios2 is the desktop app rebuilt on MyGo 1.0.
   runs: "A desktop process; a bridge process when the renderer is separate."
   dataflow: "In: daemon state and pane streams. Out: verbs and input to the daemon."
   paths:
@@ -1224,7 +1224,7 @@
   tech: >
     Each library is its own Go module in the tuios repository with a vanity
     path under tuios.dev and its own tags. sketch is a pure Go port of Mermaid
-    (about 30 diagram types) drawn as text, SVG or PNG; shot renders cell grids
+    (over 30 diagram types) drawn as text, SVG or PNG; shot renders cell grids
     to PNG, SVG, HTML or ANSI; plot draws charts as cells; nitpick holds
     go/analysis checks used on tuios itself. vt, tml, loom, swatch, trp,
     harness, acp, progstatus and progresume belong to the systems that use

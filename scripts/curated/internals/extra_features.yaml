@@ -1,0 +1,239 @@
+# Features that no list in the binary names: pane types and agent
+# capabilities. Each is checked against the code at the commit in
+# data/internals.json. since comes from since_token (the first commit that
+# adds that quoted name) or, without one, from the first related feature.
+
+# ---------------------------------------------------------------- pane types
+- id: pane-terminal
+  kind: pane
+  name: Terminal pane
+  system: layout
+  plain: "The usual pane. It runs a shell or a command in a PTY that the daemon owns. Tiled panes share the screen in a split tree."
+  tech: "terminal.Window on the client mirrors a WindowState in the daemon session. Tiled panes are placed by the BSP tree of their workspace."
+  code: [{path: internal/terminal/window.go, sym: Window}, {path: internal/session/session_ops.go, sym: WindowKinds}]
+  related: [key-split-vertical, cmd-new-window]
+  docs: https://tuios.dev/docs/bsp-tiling
+- id: pane-floating
+  kind: pane
+  name: Floating pane
+  system: layout
+  plain: "A pane above the tiled panes, with its own place and size. You move it and resize it with the mouse or with keys."
+  tech: "IsFloating takes the window out of the BSP tree. Pinned floats (IsPinned) stay visible on every workspace."
+  code: [{path: internal/terminal/window.go, grep: "IsFloating +bool", label: IsFloating}, {path: internal/terminal/window.go, grep: "IsPinned +bool", label: IsPinned}]
+  related: [key-window-prefix-float]
+  docs: https://tuios.dev/docs/layout-modes
+- id: pane-popup
+  kind: pane
+  name: Popup
+  system: layout
+  plain: "A floating pane that runs one command and closes when the command ends. Use it for a quick tool, such as a git UI or a picker."
+  tech: "IsPopup rides with IsFloating. The size the caller asked for (cells or percent) is kept in the session, not the box it resolves to on one client."
+  code: [{path: internal/terminal/window.go, grep: "IsPopup bool", label: IsPopup}]
+  related: [cmd-popup]
+  docs: https://tuios.dev/docs/cli-reference
+- id: pane-scratch
+  kind: pane
+  name: Scratch pane
+  system: layout
+  plain: "A pane that you show and hide with one key. It keeps running while it is hidden."
+  tech: "Scratch panes are ordinary windows on a workspace of their own, numbered from ScratchWorkspaceBase, so the workspace views skip them."
+  code: [{path: internal/terminal/window.go, grep: "IsScratch bool", label: IsScratch}, {path: internal/session/scratch_workspace.go, sym: IsScratchWorkspace}]
+  related: [key-toggle-scratch]
+  docs: https://tuios.dev/docs/configuration/workspaces-and-windows
+- id: pane-stack
+  kind: pane
+  name: Stacked panes
+  system: layout
+  plain: "Several panes that share one tile. One pane shows its content. The others show as a title row that you can switch to."
+  tech: "Stack names the stack and StackIndex the place in it. The pane that is not minimized holds the tile."
+  code: [{path: internal/terminal/window.go, grep: "^\\s+Stack +string", label: Stack}]
+  related: [key-gui-stack-with, key-gui-stack-next]
+  docs: https://tuios.dev/docs/layout-modes
+- id: pane-pip
+  kind: pane
+  name: Picture in picture
+  system: render
+  plain: "A small live copy of one pane in a corner of the screen, so you can watch it while you work in another pane."
+  tech: "The client draws the source window into a layer of its own and picks a corner that keeps clear of the focused content."
+  code: [{path: internal/app/pip.go, sym: OS.pipSource}, {path: internal/app/pip.go, sym: pipChooseCorner}]
+  related: [cmd-pip, key-toggle-pip]
+  docs: https://tuios.dev/docs/cli-reference
+- id: pane-rail
+  kind: pane
+  name: Rail pane
+  system: sidebar
+  plain: "A live pane drawn inside the rail. It runs the command you set in [appearance.sidebar.pane]."
+  tech: "The daemon owns one rail pane per session (WindowState.Rail). Each client draws it in the pane section of its rail."
+  code: [{path: internal/config/sidebar_pane.go, sym: SidebarPaneConfig}, {path: internal/terminal/window.go, grep: "^\\s+Rail string", label: Rail}]
+  related: [sidebar-pane, key-focus-rail-pane]
+  docs: https://tuios.dev/docs/session-rail
+- id: pane-native
+  kind: pane
+  name: View, web and app panes
+  system: render
+  plain: "A pane that a client draws itself instead of a terminal: a file view, a web page or an app. A terminal client shows one line that says what the pane holds."
+  tech: "WindowState.Kind is view, web or app, with a URI. With no command the window runs PlaceholderCommand."
+  code: [{path: internal/session/session_ops.go, sym: WindowKinds}, {path: internal/session/session_ops.go, sym: PlaceholderCommand}]
+  related: [cmd-pane-view]
+  docs: https://tuios.dev/docs/guios
+- id: pane-tml
+  kind: pane
+  name: TML surface
+  system: tml
+  plain: "A pane that shows a small app written in TML markup, such as a form an agent asks you to fill in. Keys and clicks go back to the program that opened it."
+  tech: "The daemon checks the markup and pushes the surface to clients. The client renders it with loom and sends input events back."
+  code: [{path: internal/session/tml_surface.go, sym: Daemon.pushTMLSurface}, {path: internal/app/tml.go, sym: OS.renderTML}]
+  related: [cmd-tml-show, verb-tml-open]
+  docs: https://tuios.dev/docs/libraries/tml
+- id: pane-agent
+  kind: pane
+  name: Agent pane
+  system: agents
+  plain: "A pane that runs a coding agent. tuios shows the agent state on the pane and in the rail, and puts its questions in the inbox."
+  tech: "The daemon sets AgentKind when a harness manifest matches the process in the pane. It is never set by a client."
+  code: [{path: internal/terminal/window.go, grep: "AgentKind string", label: AgentKind}]
+  related: [cmd-start-agent, agent-claude-code]
+  docs: https://tuios.dev/docs/agents
+- id: pane-nested
+  kind: pane
+  name: Nested tuios
+  system: input
+  plain: "Nest mode sends the prefix key to a tuios that runs inside a pane, so you can drive the inner tuios."
+  code: [{path: internal/app/nest_mode.go}]
+  related: [key-nest]
+  docs: https://tuios.dev/docs/default-keys
+- id: pane-files-view
+  kind: pane
+  name: Files view
+  system: copy
+  plain: "A file manager in a full window, with tabs, two sides, previews, git state and copies to other machines."
+  code: [{path: internal/app/files_view.go, sym: explorerState}]
+  related: [key-prefix-file-search, mode-files]
+  docs: https://tuios.dev/docs/files-view
+
+# ---------------------------------------------------------------- agent capabilities
+- id: cap-state
+  kind: capability
+  name: Agent state
+  system: agents
+  plain: "tuios shows when an agent works, waits for you, is idle or is done. It reads the state from hooks, the screen, the title and notifications."
+  tech: "Registry.Classify matches the manifest screen rules against the pane tail. Hook events take priority over screen rules."
+  code: [{path: harness/classify.go, sym: Registry.Classify}, {path: internal/session/verb_agent_hook.go, sym: Daemon.verbAgentHookEvent}]
+  related: [cmd-get-agent-state, cmd-explain-agent-screen, cmd-integration-install]
+  docs: https://tuios.dev/docs/agents
+- id: cap-approvals
+  kind: capability
+  name: Approvals from the inbox
+  system: agents
+  plain: "When an agent asks for permission, you approve or reject it from the inbox. tuios presses the agent's own keys for you."
+  tech: "The manifest maps each answer to the keys of the agent's prompt (Answer.KeyBytes). Hook-based approvals go through request-approval and reply-approval."
+  code: [{path: harness/answers.go, sym: Answer.KeyBytes}, {path: internal/session/approvals.go, sym: Daemon.verbReplyApproval}]
+  related: [key-peek-approve, verb-request-approval, verb-reply-approval]
+  docs: https://tuios.dev/docs/agent-inbox
+- id: cap-risk
+  kind: capability
+  name: Risky call check
+  system: agents
+  plain: "The inbox marks a tool call as risky when it deletes recursively, force pushes or pipes a download to a shell. A risky call needs a second press to approve."
+  tech: "risk.Match is pure: it reads the call and the rules only. It is a speed bump, not a sandbox. The agent's own permission system stays the boundary."
+  code: [{path: internal/risk/risk.go, sym: Match}, {path: internal/risk/builtin.go, sym: Builtin}]
+  related: [key-peek-approve]
+  docs: https://tuios.dev/docs/configuration/permissions
+- id: cap-ask-human
+  kind: capability
+  name: Questions to you
+  system: agents
+  plain: "An agent asks you a question with a few answers. The question shows in the inbox, and the agent waits for your answer."
+  code: [{path: internal/session, sym: Daemon.verbAskHuman}]
+  related: [cmd-ask-human, verb-ask-human, verb-answer-ask]
+  docs: https://tuios.dev/docs/agent-inbox
+- id: cap-mail
+  kind: capability
+  name: Agent mail
+  system: agents
+  plain: "Agents send messages to each other and to you. A message waits in a mailbox until the agent is free to read it."
+  code: [{path: internal/session/verb_agents.go, sym: Daemon.verbSendAgentMessage}]
+  related: [cmd-send-agent-message, cmd-read-agent-messages, mode-mail]
+  docs: https://tuios.dev/docs/agent-messaging
+- id: cap-ask-agent
+  kind: capability
+  name: Ask another agent
+  system: agents
+  plain: "An agent asks another agent a question and waits for the reply."
+  code: [{path: internal/session/verb_agents.go, sym: Daemon.verbAskAgent}]
+  related: [cmd-ask-agent, verb-ask-agent]
+  docs: https://tuios.dev/docs/agent-messaging
+- id: cap-wait
+  kind: capability
+  name: Wait for a pane
+  system: agents
+  plain: "A script or an agent waits until a pane is idle, shows some text or changes state."
+  code: [{path: internal/session/verb_subscribe.go, sym: Daemon.verbWaitFor}]
+  related: [cmd-wait-for, verb-wait-for]
+  docs: https://tuios.dev/docs/cli-reference/agent-commands
+- id: cap-start
+  kind: capability
+  name: Start an agent
+  system: agents
+  plain: "Start an agent in a new pane from the command line or the new agent form, with its folder, model and prompt."
+  code: [{path: internal/session/verb_start_agent.go, sym: Daemon.verbStartAgent}]
+  related: [cmd-start-agent, verb-start-agent]
+  docs: https://tuios.dev/docs/new-agent
+- id: cap-resume
+  kind: capability
+  name: Resume an agent
+  system: agents
+  plain: "Start an agent again on the same conversation after the pane or the daemon closed. tuios keeps the options you gave it, but asks before it keeps a risky one."
+  tech: "The manifest [resume] block gives the command line. Resume.Keep keeps the listed options and Resume.Risky names those that turn approvals or the sandbox off."
+  code: [{path: harness/resume.go, sym: Resume.Keep}, {path: internal/session/agent_resume.go, sym: Daemon.verbResumeAgent}]
+  related: [cmd-resume-agent, verb-resume-agent]
+  docs: https://tuios.dev/docs/agents
+- id: cap-transcript
+  kind: capability
+  name: Agent thread
+  system: agents
+  plain: "tuios reads the agent's own transcript file to show the conversation of a pane."
+  tech: "The manifest [transcript] block names a reader, a folder and a glob. The file only shows the conversation. It gives no state."
+  code: [{path: harness/transcript.go, sym: Registry.TranscriptFor}, {path: internal/session/verb_agent_transcript.go, sym: Daemon.verbAgentTranscript}]
+  related: [verb-agent-transcript]
+  docs: https://tuios.dev/docs/agents
+- id: cap-drafts
+  kind: capability
+  name: Draft guard
+  system: agents
+  plain: "tuios sees text you typed in an agent's prompt and did not send. It does not type a message over your draft."
+  tech: "Registry.BoxDraft reads the manifest [prompt_box] region. Faint cells, such as placeholders, are left out first."
+  code: [{path: harness/draft.go, sym: Registry.BoxDraft}]
+  related: [cmd-send-agent-message]
+  docs: https://tuios.dev/docs/agent-messaging
+- id: cap-subagents
+  kind: capability
+  name: Subagent rows
+  system: agents
+  plain: "The rail shows each subagent of an agent as a row under its pane, with what it does and whether it finished."
+  tech: "The daemon builds the list from hook events (SubagentInfo). Every string is cleaned to one line, with likely secrets masked."
+  code: [{path: internal/session/agent_subagents.go, sym: SubagentInfo}]
+  related: [sidebar-agents]
+  docs: https://tuios.dev/docs/agents
+- id: cap-program-status
+  kind: capability
+  name: Program status
+  system: agents
+  plain: "Any program in a pane can report a short status, such as a build or a test run, and tuios shows it like an agent state."
+  code: [{path: internal/session/verb_program_status.go, sym: Daemon.verbReportProgramStatus}]
+  related: [verb-report-program-status]
+  docs: https://tuios.dev/docs/program-status
+- id: cap-tasks
+  kind: capability
+  name: Task boards
+  system: agents
+  plain: "A board of task cards that agents claim, work on and finish. You add cards and send them to agents."
+  related: [cmd-task, cmd-task-add, cmd-task-claim]
+  docs: https://tuios.dev/docs/task-boards
+- id: cap-worktrees
+  kind: capability
+  name: Worktrees, checkpoints and ship
+  system: agents
+  plain: "Give each agent its own git worktree, save checkpoints of its work, and commit, push and open a pull request from tuios."
+  related: [cmd-worktree, cmd-checkpoint, cmd-ship]
+  docs: https://tuios.dev/docs/worktrees

@@ -1,0 +1,92 @@
+# Hand-written explanations for generated features, keyed by feature id.
+# A key given here replaces the generated value. Checked against the code at
+# the commit in data/internals.json.
+
+# Modes: one per keyboard scope.
+mode-global:
+  plain: "Keys that work in every mode, such as the command palette and the app launcher."
+mode-window:
+  plain: "The mode for managing panes. Keys move focus, split, resize, switch workspaces and change the layout. Keys do not go to the program in the pane."
+mode-terminal:
+  plain: "The mode for typing into the focused pane. Almost every key goes to the program. A few bound keys stay with tuios."
+mode-sidebar:
+  plain: "The keys of the rail when it has the keyboard: move between rows, attach to a session, focus a pane, rename and close."
+mode-sidebar-files:
+  plain: "The keys of the files section of the rail: copy, cut, create and delete files and folders."
+mode-sidebar-agents:
+  plain: "The keys of the agents section of the rail: reply to an agent, review its changes, snooze it and show its subagents."
+mode-quick-look:
+  plain: "The keys of the file preview: scroll, search and close the preview."
+mode-quick-look-inside:
+  plain: "The keys of the file preview after you go inside the file, with a cursor to move and select text."
+mode-inbox:
+  plain: "The keys of the agents view, the inbox. You see every agent that works or waits, and you answer, open or dismiss each one."
+mode-inbox-peek:
+  plain: "The keys of an agent prompt shown in the inbox: approve, reject, type an answer or go to the pane."
+mode-mail:
+  plain: "The keys of the mailbox: read the threads between agents and you, reply and write new messages."
+mode-transfers:
+  plain: "The keys of the copies panel, which shows file copies between machines in progress and done."
+mode-files:
+  plain: "The keys of the Files view, a file manager in a full window: open, copy, move, rename, delete and preview files."
+mode-copy:
+  plain: "The keys of copy mode: move through the scrollback with Vim keys, search, select text and copy it."
+mode-copy-mode:
+  plain: "The keys that go into copy mode, copy the selection and leave copy mode."
+mode-review:
+  plain: "The keys of the review view: go through the changes file by file and hunk by hunk, and stage or unstage them."
+mode-prefix:
+  plain: "The keys after the leader, Ctrl+B by default. One key runs an action, or opens a second menu of keys."
+mode-prefix-window:
+  plain: "The keys after the leader and t: window actions such as new, close, next and previous window."
+mode-prefix-minimize:
+  plain: "The keys after the leader and m: minimize panes and bring them back."
+mode-prefix-workspace:
+  plain: "The keys after the leader and w: move the focused pane to a workspace."
+mode-prefix-debug:
+  plain: "The keys after the leader and D: debug overlays such as the log viewer, cache statistics and showkeys."
+mode-prefix-tape:
+  plain: "The keys after the leader and T: record, play and review tape scripts."
+mode-prefix-layout:
+  plain: "The keys after the leader and L: change the master panes, open the layout picker and save the layout."
+mode-lists:
+  plain: "The keys that every list and panel shares: move up and down, go to the first or last row and filter."
+mode-script:
+  plain: "The key that pauses or resumes a tape while it plays."
+mode-gui:
+  plain: "The keys of the desktop app, guios. Most use Ctrl+Shift, so they do not collide with the program in the pane."
+mode-prefix-menu-start:
+  plain: "The keys of the start menu: new window, split, close, the command palette, settings and file search."
+mode-hints-mode:
+  plain: "The keys of hints mode. Labels appear on links, paths and other text on screen. Type a label to copy or open its text."
+mode-message-view:
+  plain: "The keys of the message view, which shows one agent message in full: scroll, copy it or go to its pane."
+mode-spotlight:
+  plain: "The keys that turn off spotlight, which dims every pane but the focused one."
+mode-mouse:
+  plain: "What the mouse does on panes: click to focus, drag to move or resize, select text and open menus."
+mode-mouse-sidebar:
+  plain: "What the mouse does on the rail: click a row, drag sessions to reorder them, open row menus and resize the rail."
+
+# Sidebar sections: the names appearance.sidebar.sections takes.
+sidebar-sessions:
+  plain: "The sessions of the daemon. Click a session to attach to it. Hover it to see its panes."
+sidebar-terminals:
+  plain: "The panes of the current session, with their titles, workspaces and agent state."
+sidebar-files:
+  plain: "A file tree of the focused pane's folder. Open a file to preview it."
+sidebar-agents:
+  plain: "The agents that run in your panes, what each one does and what it waits on."
+sidebar-git:
+  plain: "The git state of the focused pane's folder: the branch and whether there are changes."
+sidebar-projects:
+  plain: "The panes grouped by project, which is the git repository of the pane's folder."
+sidebar-custom:
+  plain: "Rows from a command you write in [appearance.sidebar.custom]. Each line of its output is a row."
+  tech: "The command runs through sh -c, once, on a timer or on daemon events. It stays out of the option registry, so set-option cannot change the command."
+sidebar-pane:
+  plain: "A live pane drawn inside the rail, such as a clock, a monitor or a small agent. You set its command in [appearance.sidebar.pane]."
+  tech: "The daemon runs the command as the session's rail pane. Each client draws it in its rail when the rail is at least 10 columns wide."
+sidebar-spacer:
+  plain: "An empty block in the rail layout. Use it to put a gap between sections or to push the next sections to the bottom."
+  tech: "The only name the layout may repeat. With a percent it keeps that share of the rail. Without one it takes the lines that no section wants."
