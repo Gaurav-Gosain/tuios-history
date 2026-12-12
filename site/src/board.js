@@ -5,6 +5,8 @@ const EDGE_COL = { calls: 9, data: 12, wire: 14 };
 const GH = 'https://github.com/Gaurav-Gosain/tuios';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const STEP = 0.62;
+// shortLabel keeps the words of a bus label that fit in 20 columns
+const shortLabel = (s) => { let out = ''; for (const w of String(s).split(/[\s:,]+/)) { if ((out + ' ' + w).trim().length > 20) break; out = (out + ' ' + w).trim(); } return out; };
 
 export function createBoard({ eng, e, str, S, $, onMove }) {
   let D = null, sys = [], feats = [], segs = [], edges = [], flows = [], byId = new Map();
@@ -12,7 +14,7 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   const pk = { on: false, path: [], u: 0, len: 0, wait: 0, playing: false };
 
   function footprint(n) {
-    const w = Math.min(5, Math.max(2.4, 1.8 + Math.sqrt(n) * 0.22));
+    const w = Math.min(3.4, Math.max(2, 1.6 + Math.sqrt(n) * 0.1));
     const per = 4 * Math.max(1, Math.floor(w / STEP));
     return { w, h: Math.max(1.4, Math.ceil(n / per) * STEP + 0.5) };
   }
@@ -27,13 +29,20 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     for (const [g, list] of Object.entries(groups)) {
       list.sort((a, b) => b.n - a.n);
       const cols = Math.ceil(Math.sqrt(list.length * 1.5)), rowsN = Math.ceil(list.length / cols);
-      const pitch = Math.max(...list.map(s => s.w)) + 2.8;
+      const pitch = Math.max(...list.map(s => s.w)) + 2.2;
       dist[g] = { list, cols, rowsN, pitch, w: cols * pitch, d: rowsN * pitch, col: (GROUPS[g] || [0, 0, 7])[2] };
     }
-    const cw = Math.max(...Object.values(dist).map(d => d.w)), cd = Math.max(...Object.values(dist).map(d => d.d));
+    // each column is as wide as its widest district, each row as deep as
+    // its deepest, so small districts do not leave wide gaps
+    const colW = {}, rowD = {};
     for (const [g, D] of Object.entries(dist)) {
       const [sx, sz] = SPOT[g] || [1, 1];
-      const gx = sx * (cw + 2.5), gz = sz * (cd + 2.5);
+      colW[sx] = Math.max(colW[sx] || 0, D.w); rowD[sz] = Math.max(rowD[sz] || 0, D.d);
+    }
+    const at = (m, k) => k === 0 ? 0 : Math.sign(k) * ((m[0] || 0) / 2 + 2 + (m[k] || 0) / 2);
+    for (const [g, D] of Object.entries(dist)) {
+      const [sx, sz] = SPOT[g] || [1, 1];
+      const gx = at(colW, sx), gz = at(rowD, sz);
       D.x = gx; D.z = gz;
       D.list.forEach((s, i) => {
         const r = Math.floor(i / D.cols), c = i % D.cols;
@@ -82,7 +91,7 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     // floor labels: one per district, one per wire or data bus
     const labs = [];
     for (const [g, d] of Object.entries(districts)) labs.push([d.x - d.w / 2 + 0.5, d.z + d.d / 2 + 1.2, g.toUpperCase(), d.col, 1]);
-    for (const ed of edges) if (ed.kind !== 'calls' && ed.label) { const [p, q] = [ed.pts[1], ed.pts[2]]; labs.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, ed.label.slice(0, 28), EDGE_COL[ed.kind], 0]); }
+    for (const ed of edges) if (ed.kind !== 'calls' && ed.label) { const [p, q] = [ed.pts[1], ed.pts[2]]; const s = shortLabel(ed.label); if (s) labs.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, s, EDGE_COL[ed.kind], 0]); }
     const lb = eng.f32(15, labs.length * 6);
     labs.forEach(([x, z, s, c, k], i) => { const [o, l] = str(s); lb.set([x, z, o, l, c, k], i * 6); });
     e.setBoardLabels(labs.length);
@@ -157,8 +166,8 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   function overview() {
     const w = bbox.x1 - bbox.x0, d = bbox.z1 - bbox.z0, tanY = Math.tan((innerWidth < 760 ? 0.85 : 0.7) / 2);
     const tanX = tanY * innerWidth / innerHeight, frac = innerWidth < 760 ? 0.95 : 0.62;
-    const dist = Math.max(w / (2 * tanX * frac), d * 0.75 / (2 * tanY)) * 1.05;
-    Object.assign(S.goal, { x: (bbox.x0 + bbox.x1) / 2, y: 0, z: (bbox.z0 + bbox.z1) / 2 + 1, dist, yaw: 0, pitch: 0.72 });
+    const dist = Math.max(w / (2 * tanX * frac), d * 0.85 / (2 * tanY)) * 0.95;
+    Object.assign(S.goal, { x: (bbox.x0 + bbox.x1) / 2, y: 0, z: (bbox.z0 + bbox.z1) / 2 + 1, dist, yaw: -0.2, pitch: 0.85 });
   }
 
   function show(v) {

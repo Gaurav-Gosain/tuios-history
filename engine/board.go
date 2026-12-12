@@ -287,8 +287,8 @@ func boardLabels() {
 		}
 		sx, sy, z := project(v3(b[0], 0, b[1]))
 		c, r, ok := visible(sx, sy, z)
-		if !ok || z > 160 {
-			continue
+		if !ok || z > 160 || !clearRow(c, r, ln) {
+			continue // keep names off the towers
 		}
 		col := pal[clampi(int(b[4]), 0, len(pal)-1)]
 		fg := shade(col, 0.75)
