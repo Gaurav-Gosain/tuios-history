@@ -193,7 +193,7 @@ func tilly3D(t float32) {
 
 // tillyFace draws the eyes, the blush and the mouth on the screen, per mood.
 func tillyFace(q *pose, t float32) {
-	const z = 0.752
+	const z = 0.762
 	mood := clampi(int(cam[cTillyMood]), 0, 3)
 	eyeY0, eyeY1 := float32(1.12), float32(1.32)
 	mouth := [4]float32{-0.15, 0.78, 0.15, 0.85}
@@ -210,10 +210,10 @@ func tillyFace(q *pose, t float32) {
 	if b := t - float32(int(t/4.3))*4.3; b < 0.13 && mood != 2 {
 		eyeY0, eyeY1 = 1.2, 1.24 // a blink
 	}
-	quadXY(q, -0.42, eyeY0, -0.18, eyeY1, z, pal[pSky])
-	quadXY(q, 0.18, eyeY0, 0.42, eyeY1, z, pal[pSky])
-	quadXY(q, -0.62, 0.9, -0.48, 0.98, z, pal[pPink])
-	quadXY(q, 0.48, 0.9, 0.62, 0.98, z, pal[pPink])
+	quadXY(q, -0.46, eyeY0, -0.16, eyeY1, z, pal[pSky])
+	quadXY(q, 0.16, eyeY0, 0.46, eyeY1, z, pal[pSky])
+	quadXY(q, -0.64, 0.88, -0.46, 0.99, z, pal[pPink])
+	quadXY(q, 0.46, 0.88, 0.64, 0.99, z, pal[pPink])
 	quadXY(q, mouth[0], mouth[1], mouth[2], mouth[3], z, pal[pGreen])
 }
 

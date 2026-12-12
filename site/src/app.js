@@ -189,7 +189,7 @@ async function main() {
       cb[C.tillyX] = showTilly ? S.tillyX : -1;
       cb[C.tillyMood] = (TILLY[core.chapters[chi].id] || ['', 0])[1]; cb[C.tillyWalk] = walking && !reduced ? 1 : 0; cb[C.tillyFace] = S.tillyFace;
       // she turns toward the way she walks, and back to the camera at rest
-      const faceCam = -S.cam.yaw, yg = walking ? S.tillyFace * Math.PI / 2 * 0.65 + faceCam * 0.35 : faceCam;
+      const faceCam = -S.cam.yaw, yg = walking ? S.tillyFace * Math.PI / 2 * 0.4 + faceCam * 0.6 : faceCam;
       S.tillyYaw = (S.tillyYaw ?? yg) + (yg - (S.tillyYaw ?? yg)) * Math.min(1, dt * 6);
       cb[51] = tilly3d && !S.ortho ? 1 : 0; cb[52] = S.tillyYaw;
       const bub = showTilly && !walking ? bubbles[chi] : [0, 0]; cb[C.bubOff] = bub[0]; cb[C.bubLen] = bub[1];
