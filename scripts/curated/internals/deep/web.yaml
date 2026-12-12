@@ -1,285 +1,259 @@
 # Deep page for tuios in the browser. Hand-written; checked against the code at rev.
-id: "web"
-rev: "9accc5c2f"
+id: web
+rev: 9accc5c2f
 what: |-
   tuios runs in a web browser in two ways. tuios-web is a server you start on your machine: open its address in a browser tab and you get your real tuios sessions, the same panes you see in the terminal. The tour at tuios.dev/learn is a second build that runs tuios inside the page as WebAssembly, with no server, so a new user can try the keys without installing anything. The same tour runs in a terminal as tuios tutor.
 why: |-
   A browser is on every machine and phone, so tuios-web reaches your sessions from a device with no terminal app. The browser build lets people learn tuios with nothing to install, and it checks lessons against the real app model, so the tour cannot drift from the product.
-how:
-  - title: "tuios-web: one app per tab"
-    text: |-
-      `cmd/tuios-web/main.go:runWebServer` checks the bind address and the access plan (password, TLS or an explicit insecure flag), makes sure the daemon runs, and starts a sip server. sip is a separate library: it serves the page, carries the terminal over WebTransport where the browser allows it and WebSocket elsewhere, and draws with xterm.js. For each browser session sip calls `createTUIOSProgram`, which builds an `app.OS` through `createTUIOSHandler` and runs it as a Bubble Tea program on the session's pseudo-terminal. So every tab runs a full tuios client inside the tuios-web process, and that client attaches to the daemon like a terminal client does.
-  - title: "One builder for served sessions"
-    text: |-
-      `internal/served` holds the one sequence that builds a model for a remote client. `served.Attach` connects to the daemon, attaches the session (named web for tuios-web), and builds the model with the user's config read again for this session. `served.NewModel` builds an ephemeral model with no daemon, used with --ephemeral or when the daemon cannot start. The SSH server of tuios ssh uses the same package, so the two servers cannot drift apart.
-  - title: "Browser fit"
-    text: |-
-      The web host reports its own capabilities: cell size in pixels from the page, true colour, and the browser as the client kind (`webHostCaps`). Touch middleware turns on the touch layout for phones and tablets. A mobile key bar gets the leader key and common chords from the keybind registry. Paste follows the platform: Cmd+V on Apple devices, and Ctrl+V can go to the program. The /inbox route takes an Inbox item id from a link, so a notification can open tuios-web at that item (`cmd/tuios-web/inboxlink.go:installInboxLink`).
-  - title: "Web Push"
-    text: |-
-      The daemon can send encrypted Web Push messages to up to 16 subscribed devices (`internal/session/daemon_webpush.go`). By default it sends approvals, plans, asks and questions from the Inbox. The VAPID key and the subscriptions live in a push folder under the state directory. A content-free payload carries only a type, an id and a count, so the push service never sees the text.
-  - title: "The browser build"
-    text: |-
-      `cmd/tuios-wasm` compiles the real `app.OS` to WebAssembly with GOOS=js. There is no kernel and no process, so `internal/webshell` gives each pane an in-memory pseudo-terminal and a small fake shell written in Go, with a file tree, git, a pager and sample programs. The page talks to Go through one global object. `jsBridge` collects output and events and hands them to JavaScript, and `paceFrames` waits until the page shows a frame before Go writes the next one, so a busy page does not build a backlog. `internal/learn` wraps the model, reports each action as an `Event`, and takes page commands that set the scene for a lesson step.
-  - title: "tuios tutor"
-    text: |-
-      `internal/tutor` runs the same lessons natively in your own terminal: the real app in Learn mode, webshell in every pane, and no daemon or socket. Progress is saved to a file so you can stop and come back.
-  - title: "Build and budget"
-    text: |-
-      `cmd/tuios-wasm/build.sh` builds with -trimpath and -ldflags "-s -w" and writes gzip and brotli copies. perf.mjs measures the build in headless Chromium: start time, key latency, frame times and the main thread split between Go, the bridge, xterm.js and the browser. CI checks it against perf-budget.json.
+how: |-
+  ### tuios-web: one app per tab
+
+  `cmd/tuios-web/main.go:runWebServer` checks the bind address and the access plan (password, TLS or an explicit insecure flag), makes sure the daemon runs, and starts a sip server. sip is a separate library: it serves the page, carries the terminal over WebTransport where the browser allows it and WebSocket elsewhere, and draws with xterm.js. For each browser session sip calls `createTUIOSProgram`, which builds an `app.OS` through `createTUIOSHandler` and runs it as a Bubble Tea program on the session's pseudo-terminal. So every tab runs a full tuios client inside the tuios-web process, and that client attaches to the daemon like a terminal client does.
+
+  ### One builder for served sessions
+
+  `internal/served` holds the one sequence that builds a model for a remote client. `served.Attach` connects to the daemon, attaches the session (named web for tuios-web), and builds the model with the user's config read again for this session. `served.NewModel` builds an ephemeral model with no daemon, used with --ephemeral or when the daemon cannot start. The SSH server of tuios ssh uses the same package, so the two servers cannot drift apart.
+
+  ### Browser fit
+
+  The web host reports its own capabilities: cell size in pixels from the page, true colour, and the browser as the client kind (`webHostCaps`). Touch middleware turns on the touch layout for phones and tablets. A mobile key bar gets the leader key and common chords from the keybind registry. Paste follows the platform: Cmd+V on Apple devices, and Ctrl+V can go to the program. The /inbox route takes an Inbox item id from a link, so a notification can open tuios-web at that item (`cmd/tuios-web/inboxlink.go:installInboxLink`).
+
+  ### Web Push
+
+  The daemon can send encrypted Web Push messages to up to 16 subscribed devices (`internal/session/daemon_webpush.go`). By default it sends approvals, plans, asks and questions from the Inbox. The VAPID key and the subscriptions live in a push folder under the state directory. A content-free payload carries only a type, an id and a count, so the push service never sees the text.
+
+  ### The browser build
+
+  `cmd/tuios-wasm` compiles the real `app.OS` to WebAssembly with GOOS=js. There is no kernel and no process, so `internal/webshell` gives each pane an in-memory pseudo-terminal and a small fake shell written in Go, with a file tree, git, a pager and sample programs. The page talks to Go through one global object. `jsBridge` collects output and events and hands them to JavaScript, and `paceFrames` waits until the page shows a frame before Go writes the next one, so a busy page does not build a backlog. `internal/learn` wraps the model, reports each action as an `Event`, and takes page commands that set the scene for a lesson step.
+
+  ### tuios tutor
+
+  `internal/tutor` runs the same lessons natively in your own terminal: the real app in Learn mode, webshell in every pane, and no daemon or socket. Progress is saved to a file so you can stop and come back.
+
+  ### Build and budget
+
+  `cmd/tuios-wasm/build.sh` builds with -trimpath and -ldflags "-s -w" and writes gzip and brotli copies. perf.mjs measures the build in headless Chromium: start time, key latency, frame times and the main thread split between Go, the bridge, xterm.js and the browser. CI checks it against perf-budget.json.
 refs:
-  - path: "cmd/tuios-web/main.go"
-    line: 221
-    sym: "runWebServer"
-    why: "Starts the sip server with access and TLS"
-  - path: "cmd/tuios-web/main.go"
-    line: 346
-    sym: "createTUIOSProgram"
-    why: "One Bubble Tea program per browser session"
-  - path: "cmd/tuios-web/main.go"
-    line: 505
-    sym: "createTUIOSHandler"
-    why: "Builds the app model for a tab"
-  - path: "internal/served/served.go"
-    line: 56
-    sym: "Attach"
-    why: "Attaches a served session to the daemon"
-  - path: "internal/served/served.go"
-    line: 28
-    sym: "NewModel"
-    why: "Ephemeral model with no daemon"
-  - path: "cmd/tuios-web/inboxlink.go"
-    line: 28
-    sym: "installInboxLink"
-    why: "Opens tuios-web at an Inbox item"
-  - path: "cmd/tuios-web/touch.go"
-    line: 48
-    sym: "touchMiddleware"
-    why: "Touch layout per session"
-  - path: "internal/session/daemon_webpush.go"
-    line: 129
-    sym: "newWebPusher"
-    why: "Encrypted Web Push to devices"
-  - path: "cmd/tuios-wasm/main_js.go"
-    line: 34
-    sym: "jsBridge"
-    why: "Go to page bridge"
-  - path: "cmd/tuios-wasm/main_js.go"
-    line: 89
-    sym: "jsBridge.paceFrames"
-    why: "Waits for a shown frame"
-  - path: "internal/webshell/shell.go"
-    line: 221
-    sym: "runShell"
-    why: "The fake shell in a pane"
-  - path: "internal/learn/learn.go"
-    line: 95
-    sym: "Model"
-    why: "Wraps the app for lessons"
-  - path: "internal/learn/learn.go"
-    line: 68
-    sym: "Event"
-    why: "What a lesson checks"
-  - path: "internal/tutor/tutor.go"
-    line: 90
-    sym: "Run"
-    why: "tuios tutor"
+- path: cmd/tuios-web/main.go
+  line: 221
+  sym: runWebServer
+  why: Starts the sip server with access and TLS
+- path: cmd/tuios-web/main.go
+  line: 346
+  sym: createTUIOSProgram
+  why: One Bubble Tea program per browser session
+- path: cmd/tuios-web/main.go
+  line: 505
+  sym: createTUIOSHandler
+  why: Builds the app model for a tab
+- path: internal/served/served.go
+  line: 56
+  sym: Attach
+  why: Attaches a served session to the daemon
+- path: internal/served/served.go
+  line: 28
+  sym: NewModel
+  why: Ephemeral model with no daemon
+- path: cmd/tuios-web/inboxlink.go
+  line: 28
+  sym: installInboxLink
+  why: Opens tuios-web at an Inbox item
+- path: cmd/tuios-web/touch.go
+  line: 48
+  sym: touchMiddleware
+  why: Touch layout per session
+- path: internal/session/daemon_webpush.go
+  line: 129
+  sym: newWebPusher
+  why: Encrypted Web Push to devices
+- path: cmd/tuios-wasm/main_js.go
+  line: 34
+  sym: jsBridge
+  why: Go to page bridge
+- path: cmd/tuios-wasm/main_js.go
+  line: 89
+  sym: jsBridge.paceFrames
+  why: Waits for a shown frame
+- path: internal/webshell/shell.go
+  line: 221
+  sym: runShell
+  why: The fake shell in a pane
+- path: internal/learn/learn.go
+  line: 95
+  sym: Model
+  why: Wraps the app for lessons
+- path: internal/learn/learn.go
+  line: 68
+  sym: Event
+  why: What a lesson checks
+- path: internal/tutor/tutor.go
+  line: 90
+  sym: Run
+  why: tuios tutor
 ties:
-  - system: "client"
-    dir: "out"
-    via:
-      - "served.Attach"
-      - "app.NewOS"
-    mode: "async"
-    critical: true
-    text: "Each tab runs a full tuios client model in the tuios-web process."
-  - system: "daemon"
-    dir: "out"
-    via:
-      - "EnsureDaemonRunningWith"
-      - "attach"
-    mode: "async"
-    critical: true
-    text: |-
-      tuios-web starts the daemon if needed and attaches each tab to it like a terminal client.
-  - system: "hosts"
-    dir: "both"
-    via:
-      - "HostDialStreams"
-      - "trpclient.DialLink"
-      - "served.Attach"
-    mode: "async"
-    critical: false
-    text: |-
-      tuios-web can reach hosts over TRP link streams. The SSH server of tuios ssh shares the served model builder with tuios-web.
-  - system: "agents"
-    dir: "in"
-    via:
-      - "Web Push"
-      - "/inbox?item="
-    mode: "async"
-    critical: false
-    text: |-
-      Inbox items reach a phone as Web Push, and the link opens tuios-web at that item.
-  - system: "input"
-    dir: "in"
-    via:
-      - "touchMiddleware"
-      - "MobilePrefix"
-    mode: "sync"
-    critical: false
-    text: "Touch and the mobile key bar map browser input to tuios keys."
-  - system: "appearance"
-    dir: "in"
-    via:
-      - "browserAppearance"
-      - "webAppearanceOverrides"
-    mode: "sync"
-    critical: false
-    text: "The page theme and font follow the tuios appearance."
-  - system: "libraries"
-    dir: "out"
-    via:
-      - "sip.NewServer"
-    mode: "sync"
-    critical: true
-    text: "sip, a separate library, carries the terminal to the browser."
-  - system: "tml"
-    dir: "out"
-    via:
-      - "learn_tml"
-    mode: "sync"
-    critical: false
-    text: |-
-      In Learn mode a TML window runs a placeholder program held by the fake shell, so lessons can show TML surfaces.
-  - system: "build"
-    dir: "in"
-    via:
-      - "build.sh"
-      - "perf-budget.json"
-    mode: "sync"
-    critical: false
-    text: "The wasm build and its budget run in CI."
+- to: client
+  dir: out
+  over: served.Attach, app.NewOS
+  mode: async
+  why: Each tab runs a full tuios client model in the tuios-web process.
+  critical: true
+- to: daemon
+  dir: out
+  over: EnsureDaemonRunningWith, attach
+  mode: async
+  why: tuios-web starts the daemon if needed and attaches each tab to it like a terminal client.
+  critical: true
+- to: hosts
+  dir: both
+  over: HostDialStreams, trpclient.DialLink, served.Attach
+  mode: async
+  why: |-
+    tuios-web can reach hosts over TRP link streams. The SSH server of tuios ssh shares the served model builder with tuios-web.
+  critical: false
+- to: agents
+  dir: in
+  over: Web Push, /inbox?item=
+  mode: async
+  why: Inbox items reach a phone as Web Push, and the link opens tuios-web at that item.
+  critical: false
+- to: input
+  dir: in
+  over: touchMiddleware, MobilePrefix
+  mode: sync
+  why: Touch and the mobile key bar map browser input to tuios keys.
+  critical: false
+- to: appearance
+  dir: in
+  over: browserAppearance, webAppearanceOverrides
+  mode: sync
+  why: The page theme and font follow the tuios appearance.
+  critical: false
+- to: libraries
+  dir: out
+  over: sip.NewServer
+  mode: sync
+  why: sip, a separate library, carries the terminal to the browser.
+  critical: true
+- to: tml
+  dir: out
+  over: learn_tml
+  mode: sync
+  why: |-
+    In Learn mode a TML window runs a placeholder program held by the fake shell, so lessons can show TML surfaces.
+  critical: false
+- to: build
+  dir: in
+  over: build.sh, perf-budget.json
+  mode: sync
+  why: The wasm build and its budget run in CI.
+  critical: false
 surfaces:
   commands:
-    - "web-cmd-tuios-web"
-    - "web-cmd-cert"
-    - "web-cmd-cert-info"
-    - "web-cmd-cert-new"
-    - "web-cmd-cert-path"
-    - "web-cmd-cert-rm"
-  verbs: []
+  - web-cmd-tuios-web
+  - web-cmd-cert
+  - web-cmd-cert-info
+  - web-cmd-cert-new
+  - web-cmd-cert-path
+  - web-cmd-cert-rm
   keys: []
   config: []
   sidebar: []
-  text: |-
-    You run tuios-web and open its address. tuios-web cert manages the TLS certificate. The tour is at tuios.dev/learn, and tuios tutor runs it in a terminal.
+  features: []
 numbers:
-  - metric: "Machine code of its source files in tuios"
-    value: 0.55
-    unit: "MB"
-    how: |-
-      go tool nm and addr2line over a linux/amd64 build of tuios. webshell, learn and tutor are in tuios for tuios tutor.
-    rev: "9accc5c2f"
-  - metric: "Browser build size, raw / gzip / brotli"
-    value: "58.7 / 14.5 / 10.3"
-    unit: "MB"
-    how: "cmd/tuios-wasm/build.sh at this rev on linux. The CI budget for brotli is 11 MB."
-    rev: "9accc5c2f"
-  - metric: "Browser build, key to screen p95, canvas 2D, no GPU"
-    value: "15-16"
-    unit: "ms"
-    how: |-
-      docs/perf.md, section 2026-12 browser build: perf.mjs in headless Chromium, 1400x900, three runs.
-    rev: "9accc5c2f"
-  - metric: "Browser build, key to screen p95, WebGL with a GPU"
-    value: 16
-    unit: "ms"
-    how: "Same section, perf.mjs --gpu."
-    rev: "9accc5c2f"
+- what: Machine code of its source files in tuios
+  value: 0.55 MB
+  how: |-
+    go tool nm and addr2line over a linux/amd64 build of tuios. webshell, learn and tutor are in tuios for tuios tutor.
+- what: Browser build size, raw / gzip / brotli
+  value: 58.7 / 14.5 / 10.3 MB
+  how: cmd/tuios-wasm/build.sh at this rev on linux. The CI budget for brotli is 11 MB.
+- what: Browser build, key to screen p95, canvas 2D, no GPU
+  value: 15-16 ms
+  how: 'docs/perf.md, section 2026-12 browser build: perf.mjs in headless Chromium, 1400x900, three runs.'
+- what: Browser build, key to screen p95, WebGL with a GPU
+  value: 16 ms
+  how: Same section, perf.mjs --gpu.
 failure:
-  - when: "The daemon cannot start"
-    then: "tuios-web logs a warning and serves ephemeral sessions."
-    recover: "Fix the daemon, then restart tuios-web."
-  - when: "tuios-web binds a LAN address without TLS"
-    then: "It refuses unless you pass the insecure flag, and then it logs a warning."
-    recover: "Pass --auto-tls, or --cert and --key."
-  - when: "The browser has no GPU"
-    then: "WebGL draws in software and is slow."
-    recover: "The page picks the canvas 2D renderer for you."
-  - when: "A browser cannot use WebTransport"
-    then: "sip uses WebSocket."
-    recover: "Nothing to do."
+- when: The daemon cannot start
+  then: tuios-web logs a warning and serves ephemeral sessions.
+  recover: Fix the daemon, then restart tuios-web.
+- when: tuios-web binds a LAN address without TLS
+  then: It refuses unless you pass the insecure flag, and then it logs a warning.
+  recover: Pass --auto-tls, or --cert and --key.
+- when: The browser has no GPU
+  then: WebGL draws in software and is slow.
+  recover: The page picks the canvas 2D renderer for you.
+- when: A browser cannot use WebTransport
+  then: sip uses WebSocket.
+  recover: Nothing to do.
 history:
-  - date: "2025-12-02"
-    text: "The web terminal moves into its own tuios-web binary, built on sip."
-  - date: "2026-08-15"
-    text: "tuios-web can serve a LAN address, over TLS or with an explicit insecure flag."
-  - date: "2026-09-23"
-    version: "v0.8.0"
-    text: |-
-      tuios runs in a browser tab with no server: the wasm build, webshell and the learn model.
-  - date: "2026-10-09"
-    version: "v0.9.3"
-    text: "Inbox items reach a phone as encrypted Web Push."
-  - date: "2026-10-17"
-    pr: 867
-    text: "Learn tuios goes live on the site."
-  - date: "2026-10-26"
-    pr: 1162
-    text: "The worker engine for the browser terminal, opt in."
-  - date: "2026-10-30"
-    version: "v0.12.0"
-    pr: 1339
-    text: "tuios tutor runs the tour in your own terminal."
+- date: '2025-12-02'
+  what: The web terminal moves into its own tuios-web binary, built on sip.
+- date: '2026-08-15'
+  what: tuios-web can serve a LAN address, over TLS or with an explicit insecure flag.
+- date: '2026-09-23'
+  release: v0.8.0
+  what: 'tuios runs in a browser tab with no server: the wasm build, webshell and the learn model.'
+- date: '2026-10-09'
+  release: v0.9.3
+  what: Inbox items reach a phone as encrypted Web Push.
+- date: '2026-10-17'
+  what: Learn tuios goes live on the site.
+  pr: 867
+- date: '2026-10-26'
+  what: The worker engine for the browser terminal, opt in.
+  pr: 1162
+- date: '2026-10-30'
+  release: v0.12.0
+  what: tuios tutor runs the tour in your own terminal.
+  pr: 1339
 glossary:
-  - term: "sip"
-    text: "The library that serves a terminal to a browser tab."
-  - term: "Ephemeral session"
-    text: "A session with no daemon. It ends when the tab closes."
-  - term: "webshell"
-    text: "The fake shell and in-memory terminal of the browser build."
-  - term: "Web Push"
-    text: |-
-      A browser standard that sends a notification to a phone through the push service of its browser.
+- term: sip
+  def: The library that serves a terminal to a browser tab.
+- term: Ephemeral session
+  def: A session with no daemon. It ends when the tab closes.
+- term: webshell
+  def: The fake shell and in-memory terminal of the browser build.
+- term: Web Push
+  def: A browser standard that sends a notification to a phone through the push service of its browser.
 sequences:
-  - id: "web-tab"
-    title: "A browser tab opens your session"
-    participants:
-      - id: "br"
-        label: "Browser"
-        system: "web"
-      - id: "sip"
-        label: "sip server"
-        system: "libraries"
-      - id: "tw"
-        label: "tuios-web"
-        system: "web"
-      - id: "dm"
-        label: "Daemon"
-        system: "daemon"
-    steps:
-      - from: "br"
-        to: "sip"
-        msg: "WebTransport or WebSocket"
-        note: "password and Host checks"
-      - from: "sip"
-        to: "tw"
-        msg: "createTUIOSProgram"
-        code:
-          path: "cmd/tuios-web/main.go"
-          line: 346
-          sym: "createTUIOSProgram"
-      - from: "tw"
-        to: "dm"
-        msg: "attach session web"
-        code:
-          path: "internal/served/served.go"
-          line: 56
-          sym: "Attach"
-      - from: "dm"
-        to: "tw"
-        msg: "state and pane output"
-      - from: "tw"
-        to: "br"
-        msg: "frames to xterm.js"
+- id: web-tab
+  title: A browser tab opens your session
+  participants:
+  - id: br
+    label: Browser
+    system: web
+  - id: sip
+    label: sip server
+    system: libraries
+  - id: tw
+    label: tuios-web
+    system: web
+  - id: dm
+    label: Daemon
+    system: daemon
+  steps:
+  - from: br
+    to: sip
+    msg: WebTransport or WebSocket
+    note: password and Host checks
+  - from: sip
+    to: tw
+    msg: createTUIOSProgram
+    code:
+      path: cmd/tuios-web/main.go
+      line: 346
+      sym: createTUIOSProgram
+  - from: tw
+    to: dm
+    msg: attach session web
+    code:
+      path: internal/served/served.go
+      line: 56
+      sym: Attach
+  - from: dm
+    to: tw
+    msg: state and pane output
+  - from: tw
+    to: br
+    msg: frames to xterm.js

@@ -1,386 +1,353 @@
 # Deep page for hosts and remote panes. Hand-written; checked against the code at rev.
-id: "hosts"
-rev: "9accc5c2f"
+id: hosts
+rev: 9accc5c2f
 what: |-
   tuios can reach your other machines. You add a machine once, and then you can open a pane that runs there, attach to its sessions, see its agents on your rail and copy files to it, all from your own tuios. For example, you sit at your laptop, press a key, pick your build server, and a shell on that server opens as a pane next to your local ones. tuios ssh works the other way: it lets someone attach to your tuios with plain ssh.
 why: |-
   Remote work in a terminal usually means one ssh session per window and losing everything when the laptop sleeps. tuios keeps one link per machine, owned by your daemon, and carries every remote pane, attach and listing over it. The main design choices: the link is plain ssh (your keys, your ssh config, your agent), so tuios adds no new network service; the local daemon dials out and remote daemons never dial back, so there is no mesh to secure; and everything that comes back over a link is untrusted data, bounded on the way in.
-how:
-  - title: "The link"
-    text: |-
-      `internal/federation` is the link layer, and it imports nothing from the daemon package. A `internal/federation/link.go:link` is one `ssh HOST tuios stdio-proxy` child process (`SSHArgs`: batch mode, a connect timeout, connection sharing with ControlMaster). On the far machine `internal/federation/proxy.go:ServeProxy` dials the local daemon socket for every stream the link opens. `link.supervise` dials, runs the hello handshake (version, groups, load), serves, and on failure retries with exponential backoff. The status a link reports is exact: connecting, up, unreachable, no_daemon, no_tuios, incompatible, or waiting for approval.
+how: |-
+  ### The link
 
-      The wire is frames: a 9-byte header (type, stream id, payload length, big endian) and a payload of at most 1 MiB (`writeFrame`, `readFrame`). ssh gives integrity and secrecy, so the frames carry no checksum. Frame types are open, data, close, credit, eof and half-ok. Stream ids are split by side, so the hub refuses a stream id the peer should not use.
-  - title: "Many streams, one ssh connection"
-    text: |-
-      `mux.open` gives each logical connection its own stream: the control stream for listings and the handshake, and one per client connection or remote pane. The writer side is guarded by `prioLock`: an urgent frame (a keystroke, a pane update) waits only for the frame being written, while a bulk frame also waits until no urgent writer is queued. Bulk streams (file copies) send 64 KB frames inside a credit window that grows from 256 KB to 16 MB, with credit returned every 64 KB, so a big copy never fills the ssh channel ahead of your typing. A stream whose reader stalls is dropped instead of blocking the others.
+  `internal/federation` is the link layer, and it imports nothing from the daemon package. A `internal/federation/link.go:link` is one `ssh HOST tuios stdio-proxy` child process (`SSHArgs`: batch mode, a connect timeout, connection sharing with ControlMaster). On the far machine `internal/federation/proxy.go:ServeProxy` dials the local daemon socket for every stream the link opens. `link.supervise` dials, runs the hello handshake (version, groups, load), serves, and on failure retries with exponential backoff. The status a link reports is exact: connecting, up, unreachable, no_daemon, no_tuios, incompatible, or waiting for approval.
 
-      `link.heartbeat` sends a ping every 15 s only when nothing was read in that time, so a busy link pays nothing. Two missed pings, or a clock jump that means the computer slept, tear the link down and dial again.
-  - title: "A pane on another machine"
-    text: |-
-      `new-window --host build` makes a window whose process runs on build and whose emulator runs here. The far daemon keeps a `internal/session/hosted_pane.go:hostedPane`: the real PTY, the process, and a 64 KB ring of recent output with a sequence number. The local daemon keeps a `internal/session/remote_pane.go:remotePane`, which implements Read, Write and Resize like a local PTY, backed by a link stream. So the rest of the daemon (the emulator, the stream to clients, agent screen reading) treats a remote pane like a local one. When the link drops, the hosted pane stays alive for a grace period, and a reconnect resumes it with its resume token and replays the ring from the last sequence the local side saw. Keys typed while the link is down are counted and reported, not silently lost.
-  - title: "Attaching through a host"
-    text: |-
-      `tuios attach --host build` asks your own daemon to connect it. `Daemon.verbOpenHostConnection` checks the host is one you added, opens a stream on the link, and then `Daemon.relayHostConnection` copies bytes both ways. From then on your client speaks the normal binary protocol to the far daemon through the relay, and panes fill from snapshots as in a local attach.
+  The wire is frames: a 9-byte header (type, stream id, payload length, big endian) and a payload of at most 1 MiB (`writeFrame`, `readFrame`). ssh gives integrity and secrecy, so the frames carry no checksum. Frame types are open, data, close, credit, eof and half-ok. Stream ids are split by side, so the hub refuses a stream id the peer should not use.
 
-      What a far machine may ask of this daemon is limited by link policy (`Daemon.checkLinkVerb`): a connection that came over a link is marked, and only verbs the policy for that host allows are run.
-  - title: "Setup, sync and tuios ssh"
-    text: |-
-      `tuios hosts setup` (`internal/hostsetup`) reads the machine over ssh, installs tuios if needed, starts its daemon, and tests the link in one flow. It can list your tailnet and add several machines at once. `internal/hostsync` keeps the versions on both ends together. X11 forwarding (`internal/x11fwd`) and port forwards ride on the same link.
+  ### Many streams, one ssh connection
 
-      `tuios ssh` (`internal/server/ssh.go:StartSSHServer`) is a separate Wish ssh server. It builds one client model (`app.OS`) per ssh session, so a person with plain ssh gets a full tuios attached to a session on your daemon.
+  `mux.open` gives each logical connection its own stream: the control stream for listings and the handshake, and one per client connection or remote pane. The writer side is guarded by `prioLock`: an urgent frame (a keystroke, a pane update) waits only for the frame being written, while a bulk frame also waits until no urgent writer is queued. Bulk streams (file copies) send 64 KB frames inside a credit window that grows from 256 KB to 16 MB, with credit returned every 64 KB, so a big copy never fills the ssh channel ahead of your typing. A stream whose reader stalls is dropped instead of blocking the others.
+
+  `link.heartbeat` sends a ping every 15 s only when nothing was read in that time, so a busy link pays nothing. Two missed pings, or a clock jump that means the computer slept, tear the link down and dial again.
+
+  ### A pane on another machine
+
+  `new-window --host build` makes a window whose process runs on build and whose emulator runs here. The far daemon keeps a `internal/session/hosted_pane.go:hostedPane`: the real PTY, the process, and a 64 KB ring of recent output with a sequence number. The local daemon keeps a `internal/session/remote_pane.go:remotePane`, which implements Read, Write and Resize like a local PTY, backed by a link stream. So the rest of the daemon (the emulator, the stream to clients, agent screen reading) treats a remote pane like a local one. When the link drops, the hosted pane stays alive for a grace period, and a reconnect resumes it with its resume token and replays the ring from the last sequence the local side saw. Keys typed while the link is down are counted and reported, not silently lost.
+
+  ### Attaching through a host
+
+  `tuios attach --host build` asks your own daemon to connect it. `Daemon.verbOpenHostConnection` checks the host is one you added, opens a stream on the link, and then `Daemon.relayHostConnection` copies bytes both ways. From then on your client speaks the normal binary protocol to the far daemon through the relay, and panes fill from snapshots as in a local attach.
+
+  What a far machine may ask of this daemon is limited by link policy (`Daemon.checkLinkVerb`): a connection that came over a link is marked, and only verbs the policy for that host allows are run.
+
+  ### Setup, sync and tuios ssh
+
+  `tuios hosts setup` (`internal/hostsetup`) reads the machine over ssh, installs tuios if needed, starts its daemon, and tests the link in one flow. It can list your tailnet and add several machines at once. `internal/hostsync` keeps the versions on both ends together. X11 forwarding (`internal/x11fwd`) and port forwards ride on the same link.
+
+  `tuios ssh` (`internal/server/ssh.go:StartSSHServer`) is a separate Wish ssh server. It builds one client model (`app.OS`) per ssh session, so a person with plain ssh gets a full tuios attached to a session on your daemon.
 refs:
-  - path: "internal/federation/link.go"
-    line: 134
-    sym: "link"
-    why: "One link per host: status, handshake, load, retries."
-  - path: "internal/federation/link.go"
-    line: 347
-    sym: "link.supervise"
-    why: "Dials, serves, and backs off on failure."
-  - path: "internal/federation/frame.go"
-    line: 99
-    sym: "writeFrame"
-    why: "A 9-byte header and a payload."
-  - path: "internal/federation/frame.go"
-    line: 117
-    sym: "readFrame"
-    why: "Reads one frame and checks its type and size."
-  - path: "internal/federation/mux.go"
-    line: 148
-    sym: "mux.open"
-    why: "Opens a stream on the link."
-  - path: "internal/federation/bulk.go"
-    line: 26
-    sym: "prioLock"
-    why: "Writers of urgent frames go before bulk frames."
-  - path: "internal/federation/bulk.go"
-    line: 63
-    sym: "window"
-    why: "A credit window for a bulk stream."
-  - path: "internal/federation/heartbeat.go"
-    line: 57
-    sym: "link.heartbeat"
-    why: "A ping every 15 s when the link is quiet, and sleep detection."
-  - path: "internal/federation/proxy.go"
-    line: 42
-    sym: "ServeProxy"
-    why: "tuios stdio-proxy on the far machine."
-  - path: "internal/federation/dial.go"
-    line: 84
-    sym: "SSHArgs"
-    why: "The ssh command line of a link."
-  - path: "internal/session/remote_pane.go"
-    line: 28
-    sym: "remotePane"
-    why: "The local end of a pane whose process runs elsewhere."
-  - path: "internal/session/hosted_pane.go"
-    line: 22
-    sym: "hostedPane"
-    why: "The far end: the real PTY, with a 64 KB ring to resume."
-  - path: "internal/session/verb_host_connection.go"
-    line: 23
-    sym: "Daemon.verbOpenHostConnection"
-    why: "Opens a stream to a host for a client."
-  - path: "internal/session/verb_host_connection.go"
-    line: 107
-    sym: "Daemon.relayHostConnection"
-    why: "Copies bytes both ways after the open."
-  - path: "internal/session/link_policy.go"
-    line: 177
-    sym: "Daemon.checkLinkVerb"
-    why: "What a far machine may ask of this daemon."
-  - path: "internal/server/ssh.go"
-    line: 75
-    sym: "StartSSHServer"
-    why: "tuios ssh: one client model per ssh session."
-  - path: "internal/hostsetup/setup.go"
-    line: 78
-    sym: "New"
-    why: "The add-a-machine flow."
+- path: internal/federation/link.go
+  line: 134
+  sym: link
+  why: 'One link per host: status, handshake, load, retries.'
+- path: internal/federation/link.go
+  line: 347
+  sym: link.supervise
+  why: Dials, serves, and backs off on failure.
+- path: internal/federation/frame.go
+  line: 99
+  sym: writeFrame
+  why: A 9-byte header and a payload.
+- path: internal/federation/frame.go
+  line: 117
+  sym: readFrame
+  why: Reads one frame and checks its type and size.
+- path: internal/federation/mux.go
+  line: 148
+  sym: mux.open
+  why: Opens a stream on the link.
+- path: internal/federation/bulk.go
+  line: 26
+  sym: prioLock
+  why: Writers of urgent frames go before bulk frames.
+- path: internal/federation/bulk.go
+  line: 63
+  sym: window
+  why: A credit window for a bulk stream.
+- path: internal/federation/heartbeat.go
+  line: 57
+  sym: link.heartbeat
+  why: A ping every 15 s when the link is quiet, and sleep detection.
+- path: internal/federation/proxy.go
+  line: 42
+  sym: ServeProxy
+  why: tuios stdio-proxy on the far machine.
+- path: internal/federation/dial.go
+  line: 84
+  sym: SSHArgs
+  why: The ssh command line of a link.
+- path: internal/session/remote_pane.go
+  line: 28
+  sym: remotePane
+  why: The local end of a pane whose process runs elsewhere.
+- path: internal/session/hosted_pane.go
+  line: 22
+  sym: hostedPane
+  why: 'The far end: the real PTY, with a 64 KB ring to resume.'
+- path: internal/session/verb_host_connection.go
+  line: 23
+  sym: Daemon.verbOpenHostConnection
+  why: Opens a stream to a host for a client.
+- path: internal/session/verb_host_connection.go
+  line: 107
+  sym: Daemon.relayHostConnection
+  why: Copies bytes both ways after the open.
+- path: internal/session/link_policy.go
+  line: 177
+  sym: Daemon.checkLinkVerb
+  why: What a far machine may ask of this daemon.
+- path: internal/server/ssh.go
+  line: 75
+  sym: StartSSHServer
+  why: 'tuios ssh: one client model per ssh session.'
+- path: internal/hostsetup/setup.go
+  line: 78
+  sym: New
+  why: The add-a-machine flow.
 ties:
-  - system: "daemon"
-    dir: "both"
-    via:
-      - "federation.Manager"
-      - "open-host-connection"
-      - "connect-host"
-      - "link-peer"
-    mode: "async"
-    critical: false
-    text: |-
-      The daemon owns the federation manager and adapts its host reports onto verbs. Far daemons are ordinary daemons reached through the proxy.
-  - system: "pty"
-    dir: "out"
-    via:
-      - "remotePane.Read"
-      - "remotePane.Write"
-      - "hostedPane"
-    mode: "async"
-    critical: true
-    text: |-
-      A remote pane stands in for a PTY. Keys and output of a pane on another machine travel over the link on the critical path.
-  - system: "client"
-    dir: "in"
-    via:
-      - "TUIClient.ConnectThroughHost"
-      - "relayHostConnection"
-    mode: "async"
-    critical: false
-    text: "A client attaches to a far session through a relay in its own daemon."
-  - system: "sidebar"
-    dir: "out"
-    via:
-      - "hostGroupNodes"
-      - "HostReport"
-    mode: "async"
-    critical: false
-    text: "Machines show on the rail with their status, load and sessions."
-  - system: "agents"
-    dir: "out"
-    via:
-      - "list-agents over the link"
-      - "MailHeld"
-    mode: "async"
-    critical: false
-    text: |-
-      Agents on other machines appear in your rail and cockpit. The heartbeat carries how much mail waits there.
-  - system: "transfer"
-    dir: "out"
-    via:
-      - "bulk streams"
-      - "credit window"
-    mode: "async"
-    critical: false
-    text: |-
-      File copies between machines use bulk streams with a credit window, so they never block keys.
-  - system: "trp"
-    dir: "both"
-    via:
-      - "tuios:// host links"
-    mode: "async"
-    critical: false
-    text: |-
-      A host can be reached over TRP (QUIC) instead of ssh. The host table, the rail and the verbs are the same.
-  - system: "config"
-    dir: "in"
-    via:
-      - "[hosts]"
-      - "link_policy"
-    mode: "sync"
-    critical: false
-    text: "The host table and the link policy of each host are config."
-  - system: "cli"
-    dir: "in"
-    via:
-      - "tuios hosts"
-      - "tuios forward"
-      - "tuios ssh"
-    mode: "sync"
-    critical: false
-    text: "Commands add, test, sync, mute and remove machines."
+- to: daemon
+  dir: both
+  over: federation.Manager, open-host-connection, connect-host, link-peer
+  mode: async
+  why: |-
+    The daemon owns the federation manager and adapts its host reports onto verbs. Far daemons are ordinary daemons reached through the proxy.
+  critical: false
+- to: pty
+  dir: out
+  over: remotePane.Read, remotePane.Write, hostedPane
+  mode: async
+  why: |-
+    A remote pane stands in for a PTY. Keys and output of a pane on another machine travel over the link on the critical path.
+  critical: true
+- to: client
+  dir: in
+  over: TUIClient.ConnectThroughHost, relayHostConnection
+  mode: async
+  why: A client attaches to a far session through a relay in its own daemon.
+  critical: false
+- to: sidebar
+  dir: out
+  over: hostGroupNodes, HostReport
+  mode: async
+  why: Machines show on the rail with their status, load and sessions.
+  critical: false
+- to: agents
+  dir: out
+  over: list-agents over the link, MailHeld
+  mode: async
+  why: |-
+    Agents on other machines appear in your rail and cockpit. The heartbeat carries how much mail waits there.
+  critical: false
+- to: transfer
+  dir: out
+  over: bulk streams, credit window
+  mode: async
+  why: File copies between machines use bulk streams with a credit window, so they never block keys.
+  critical: false
+- to: trp
+  dir: both
+  over: tuios:// host links
+  mode: async
+  why: |-
+    A host can be reached over TRP (QUIC) instead of ssh. The host table, the rail and the verbs are the same.
+  critical: false
+- to: config
+  dir: in
+  over: '[hosts], link_policy'
+  mode: sync
+  why: The host table and the link policy of each host are config.
+  critical: false
+- to: cli
+  dir: in
+  over: tuios hosts, tuios forward, tuios ssh
+  mode: sync
+  why: Commands add, test, sync, mute and remove machines.
+  critical: false
 surfaces:
   commands:
-    - "cmd-hosts"
-    - "cmd-hosts-add"
-    - "cmd-hosts-setup"
-    - "cmd-hosts-test"
-    - "cmd-hosts-sync"
-    - "cmd-hosts-tailnet"
-    - "cmd-ssh"
-    - "cmd-forward"
-  verbs:
-    - "verb-open-host-connection"
-    - "verb-connect-host"
-    - "verb-host-speed-test"
-    - "verb-link-peer"
+  - cmd-hosts
+  - cmd-hosts-add
+  - cmd-hosts-setup
+  - cmd-hosts-test
+  - cmd-hosts-sync
+  - cmd-hosts-tailnet
+  - cmd-ssh
+  - cmd-forward
   keys:
-    - "key-host-connect"
-    - "key-new-window-ssh"
+  - key-host-connect
+  - key-new-window-ssh
   config: []
   sidebar: []
-  text: |-
-    You add a machine with tuios hosts setup. After that it is a group on the rail, a choice in the new-pane picker, and a --host flag on most commands.
+  features:
+  - verb-open-host-connection
+  - verb-connect-host
+  - verb-host-speed-test
+  - verb-link-peer
 numbers:
-  - metric: "Machine code of its source files"
-    value: 1.13
-    unit: "MB"
-    how: |-
-      go tool nm and addr2line over a linux/amd64 build, text symbols mapped to files by the system paths. federation is 141 KB of symbols, hostsetup 82 KB.
-    rev: "9accc5c2f"
-  - metric: "Frame header"
-    value: 9
-    unit: "bytes"
-    how: "frameHeaderSize in internal/federation/frame.go."
-    rev: "9accc5c2f"
-  - metric: "Bulk credit window"
-    value: 16
-    unit: "MB at most (from 256 KB)"
-    how: "bulkWindowMin and bulkWindowMax in internal/federation/bulk.go."
-    rev: "9accc5c2f"
-  - metric: "Heartbeat on a quiet link"
-    value: 15
-    unit: "s"
-    how: |-
-      DefaultHeartbeat in internal/federation/heartbeat.go. A link that read data in that time sends no ping.
-    rev: "9accc5c2f"
-  - metric: "Output a hosted pane keeps to resume"
-    value: 64
-    unit: "KB"
-    how: "hostedRingSize in internal/session/hosted_resume.go."
-    rev: "9accc5c2f"
+- what: Machine code of its source files
+  value: 1.13 MB
+  how: |-
+    go tool nm and addr2line over a linux/amd64 build, text symbols mapped to files by the system paths. federation is 141 KB of symbols, hostsetup 82 KB.
+- what: Frame header
+  value: 9 bytes
+  how: frameHeaderSize in internal/federation/frame.go.
+- what: Bulk credit window
+  value: 16 MB at most (from 256 KB)
+  how: bulkWindowMin and bulkWindowMax in internal/federation/bulk.go.
+- what: Heartbeat on a quiet link
+  value: 15 s
+  how: |-
+    DefaultHeartbeat in internal/federation/heartbeat.go. A link that read data in that time sends no ping.
+- what: Output a hosted pane keeps to resume
+  value: 64 KB
+  how: hostedRingSize in internal/session/hosted_resume.go.
 failure:
-  - when: "The machine is off or ssh fails"
-    then: "The host shows unreachable with the ssh reason. Its panes show the link state."
-    recover: "The link retries with backoff. tuios hosts connect retries now."
-  - when: "The link drops while a remote pane runs"
-    then: "The program keeps running on the far machine for a grace period."
-    recover: |-
-      The link reconnects and the pane resumes from the 64 KB ring. Keys typed while it was down are reported as lost.
-  - when: "The laptop sleeps"
-    then: |-
-      A clock jump of 5 s or more is read as a sleep, and the link is dialed again at once on wake.
-    recover: "Automatic."
-  - when: "The far machine has no tuios or no daemon"
-    then: "The status says no_tuios or no_daemon, not unreachable."
-    recover: "tuios hosts setup installs and starts it."
-  - when: "Versions differ"
-    then: "An incompatible far daemon is reported by name."
-    recover: "tuios hosts sync puts both ends on one version."
+- when: The machine is off or ssh fails
+  then: The host shows unreachable with the ssh reason. Its panes show the link state.
+  recover: The link retries with backoff. tuios hosts connect retries now.
+- when: The link drops while a remote pane runs
+  then: The program keeps running on the far machine for a grace period.
+  recover: |-
+    The link reconnects and the pane resumes from the 64 KB ring. Keys typed while it was down are reported as lost.
+- when: The laptop sleeps
+  then: A clock jump of 5 s or more is read as a sleep, and the link is dialed again at once on wake.
+  recover: Automatic.
+- when: The far machine has no tuios or no daemon
+  then: The status says no_tuios or no_daemon, not unreachable.
+  recover: tuios hosts setup installs and starts it.
+- when: Versions differ
+  then: An incompatible far daemon is reported by name.
+  recover: tuios hosts sync puts both ends on one version.
 history:
-  - date: "2025-10-20"
-    version: "v0.0.6"
-    text: |-
-      tuios ssh, a Wish server to attach to tuios with plain ssh, is in the tree by this date.
-  - date: "2026-08-27"
-    version: "v0.8.0"
-    text: "Federation: one daemon, several machines, listings only."
-  - date: "2026-09-09"
-    version: "v0.8.0"
-    text: "A machine is added, tested and removed without a file edit."
-  - date: "2026-10-05"
-    version: "v0.9.0"
-    pr: 471
-    text: "Splits over ssh: panes that run on another machine."
-  - date: "2026-10-07"
-    version: "v0.9.0"
-    pr: 552
-    text: "Your ssh agent follows you to the far machine."
-  - date: "2026-10-09"
-    version: "v0.9.2"
-    pr: 577
-    text: "Links can use an open ssh master."
-  - date: "2026-10-22"
-    version: "v0.11.0"
-    pr: 960
-    text: "Machines: a friendlier add-a-machine flow."
-  - date: "2026-10-24"
-    version: "v0.11.0"
-    pr: 1086
-    text: "Kitty images on another machine."
+- date: '2025-10-20'
+  release: v0.0.6
+  what: tuios ssh, a Wish server to attach to tuios with plain ssh, is in the tree by this date.
+- date: '2026-08-27'
+  release: v0.8.0
+  what: 'Federation: one daemon, several machines, listings only.'
+- date: '2026-09-09'
+  release: v0.8.0
+  what: A machine is added, tested and removed without a file edit.
+- date: '2026-10-05'
+  release: v0.9.0
+  what: 'Splits over ssh: panes that run on another machine.'
+  pr: 471
+- date: '2026-10-07'
+  release: v0.9.0
+  what: Your ssh agent follows you to the far machine.
+  pr: 552
+- date: '2026-10-09'
+  release: v0.9.2
+  what: Links can use an open ssh master.
+  pr: 577
+- date: '2026-10-22'
+  release: v0.11.0
+  what: 'Machines: a friendlier add-a-machine flow.'
+  pr: 960
+- date: '2026-10-24'
+  release: v0.11.0
+  what: Kitty images on another machine.
+  pr: 1086
 glossary:
-  - term: "Host"
-    text: "Another machine you added, with a tuios daemon on it."
-  - term: "Link"
-    text: "One ssh connection from your daemon to a host, carrying many streams."
-  - term: "Stream"
-    text: "One logical connection inside a link."
-  - term: "stdio-proxy"
-    text: |-
-      The tuios command at the far end that turns streams into local socket connections.
-  - term: "Bulk stream"
-    text: "A stream for big copies, held back so it never delays keys."
-  - term: "Hosted pane"
-    text: "The far end of a remote pane: the real PTY and process."
-  - term: "Link policy"
-    text: "What a far machine may ask your daemon to do."
+- term: Host
+  def: Another machine you added, with a tuios daemon on it.
+- term: Link
+  def: One ssh connection from your daemon to a host, carrying many streams.
+- term: Stream
+  def: One logical connection inside a link.
+- term: stdio-proxy
+  def: The tuios command at the far end that turns streams into local socket connections.
+- term: Bulk stream
+  def: A stream for big copies, held back so it never delays keys.
+- term: Hosted pane
+  def: 'The far end of a remote pane: the real PTY and process.'
+- term: Link policy
+  def: What a far machine may ask your daemon to do.
 sequences:
-  - id: "remote-pane-key"
-    title: "A key reaches a shell on another machine"
-    participants:
-      - id: "daemon"
-        label: "Local daemon"
-        system: "daemon"
-      - id: "rp"
-        label: "remotePane"
-        system: "hosts"
-      - id: "link"
-        label: "ssh link"
-        system: "hosts"
-      - id: "far"
-        label: "Far daemon"
-        system: "daemon"
-      - id: "hp"
-        label: "hostedPane"
-        system: "hosts"
-    steps:
-      - from: "daemon"
-        to: "rp"
-        msg: "Write(key bytes)"
-        code:
-          path: "internal/session/remote_pane.go"
-          line: 28
-          sym: "remotePane"
-      - from: "rp"
-        to: "link"
-        msg: "data frame"
-        note: "urgent lane"
-        code:
-          path: "internal/federation/frame.go"
-          line: 99
-          sym: "writeFrame"
-      - from: "link"
-        to: "far"
-        msg: "stream via proxy"
-        code:
-          path: "internal/federation/proxy.go"
-          line: 42
-          sym: "ServeProxy"
-      - from: "far"
-        to: "hp"
-        msg: "writeInput"
-        note: "into the real PTY"
-      - from: "hp"
-        to: "rp"
-        msg: "output + seq"
-        note: "kept in a 64 KB ring"
-  - id: "link-up"
-    title: "A link comes up"
-    participants:
-      - id: "mgr"
-        label: "link.supervise"
-        system: "hosts"
-      - id: "ssh"
-        label: "ssh"
-        system: "hosts"
-      - id: "proxy"
-        label: "stdio-proxy"
-        system: "hosts"
-      - id: "far"
-        label: "Far daemon"
-        system: "daemon"
-    steps:
-      - from: "mgr"
-        to: "ssh"
-        msg: "ssh HOST tuios stdio-proxy"
-        code:
-          path: "internal/federation/dial.go"
-          line: 84
-          sym: "SSHArgs"
-      - from: "ssh"
-        to: "proxy"
-        msg: "start"
-      - from: "mgr"
-        to: "far"
-        msg: "hello"
-        note: "version, groups, load"
-      - from: "far"
-        to: "mgr"
-        msg: "handshake reply"
-      - from: "mgr"
-        to: "mgr"
-        msg: "status up, heartbeat"
-        code:
-          path: "internal/federation/heartbeat.go"
-          line: 57
-          sym: "link.heartbeat"
+- id: remote-pane-key
+  title: A key reaches a shell on another machine
+  participants:
+  - id: daemon
+    label: Local daemon
+    system: daemon
+  - id: rp
+    label: remotePane
+    system: hosts
+  - id: link
+    label: ssh link
+    system: hosts
+  - id: far
+    label: Far daemon
+    system: daemon
+  - id: hp
+    label: hostedPane
+    system: hosts
+  steps:
+  - from: daemon
+    to: rp
+    msg: Write(key bytes)
+    code:
+      path: internal/session/remote_pane.go
+      line: 28
+      sym: remotePane
+  - from: rp
+    to: link
+    msg: data frame
+    note: urgent lane
+    code:
+      path: internal/federation/frame.go
+      line: 99
+      sym: writeFrame
+  - from: link
+    to: far
+    msg: stream via proxy
+    code:
+      path: internal/federation/proxy.go
+      line: 42
+      sym: ServeProxy
+  - from: far
+    to: hp
+    msg: writeInput
+    note: into the real PTY
+  - from: hp
+    to: rp
+    msg: output + seq
+    note: kept in a 64 KB ring
+- id: link-up
+  title: A link comes up
+  participants:
+  - id: mgr
+    label: link.supervise
+    system: hosts
+  - id: ssh
+    label: ssh
+    system: hosts
+  - id: proxy
+    label: stdio-proxy
+    system: hosts
+  - id: far
+    label: Far daemon
+    system: daemon
+  steps:
+  - from: mgr
+    to: ssh
+    msg: ssh HOST tuios stdio-proxy
+    code:
+      path: internal/federation/dial.go
+      line: 84
+      sym: SSHArgs
+  - from: ssh
+    to: proxy
+    msg: start
+  - from: mgr
+    to: far
+    msg: hello
+    note: version, groups, load
+  - from: far
+    to: mgr
+    msg: handshake reply
+  - from: mgr
+    to: mgr
+    msg: status up, heartbeat
+    code:
+      path: internal/federation/heartbeat.go
+      line: 57
+      sym: link.heartbeat

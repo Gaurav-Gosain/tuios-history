@@ -1,353 +1,316 @@
 # Deep page for file transfer. Hand-written; checked against the code at rev.
-id: "transfer"
-rev: "9accc5c2f"
+id: transfer
+rev: 9accc5c2f
 what: |-
   File transfer moves files between your machines through tuios. You type tuios cp ./build.tar build: and the file goes to the home folder of the host named build. When Wi-Fi drops or the daemon restarts halfway, the copy goes on from the last good byte when the link comes back. You can also drag a file onto a pane, and the Copies panel shows each copy with its speed and state.
 why: |-
   scp needs a new SSH login for each copy, starts again from zero after a cut, and does not know which host a pane runs on. tuios already holds a link to each host, so a copy can use that link, run in the background, and survive the terminal that started it. One copy engine also serves the CLI, the TUI drop target, the GUI and the mobile app.
-how:
-  - title: "A copy is a daemon job"
-    text: |-
-      tuios cp parses each path as local or HOST:path and sends the transfer-start verb (`internal/session/transfer.go:Daemon.verbTransferStart`). The daemon where the copy starts owns it as a `transferJob` in the `transferManager`. At most three jobs run at once (`transferMaxRunning`). The others wait for a slot. `transferManager.run` loops on one job: it takes a slot, calls `attempt`, and on a transient error it waits 1, 2, 3 or 5 seconds and tries again. Pause, cancel and revoke set a stop flag and cancel the attempt context. The CLI waits for events unless you pass --detach.
-  - title: "Ends: local disk or a host daemon"
-    text: |-
-      A `fileEnd` (`transfer_ends.go`) is either this machine or a host. A host end calls file verbs on that host's daemon over a federation stream that `Daemon.dialHostFiles` opens, with a 15 second limit to open it. Bytes go on the bulk lane of the federation link, in 64 KiB frames under a credit window, so they do not delay key presses on the same link. A copy from one host to another runs through the daemon that started it.
-  - title: "One file: part, hash, commit"
-    text: |-
-      `transferManager.copyFile` writes to a part file named by the job id, never to the target. To resume, it compares the SHA-256 of the last 1 MiB of the part with the same range of the source (`transferTailCheck`). When they match, it goes on from the end of the part and hashes the whole source in a second goroutine. A fresh copy hashes as it reads, with a TeeReader. The copy runs through io.CopyBuffer with a 256 KiB buffer and a progress writer. Files with names that usually compress go through flate on a remote leg. After the last byte the job is in the verifying state. The receiving end checks the hash, then `fileEnd.commit` renames the part into place with the mode, time and conflict policy. If the source changed during the copy, the copy fails with a clear message instead of writing a mixed file.
-  - title: "Folders and small files"
-    text: |-
-      A folder walk sends files larger than 8 MiB one by one through copyFile. Files of 8 MiB or less go through one tree stream (`transfer_tree.go:transferManager.treeCopy`) instead of one verb round trip per file. The receiver writes them in batches of 32 files or 8 MiB and syncs a batch with up to 16 workers. Before the copy, `checkAhead` asks the target which files it already holds, so a repeated copy skips them. Conflicts follow --conflict: skip, replace, keep-both or ask.
-  - title: "Journal and restart"
-    text: |-
-      Each job is a JSON `transferRecord` under the state directory in a transfers folder. `transferManager.save` writes it on each state change, and the list of finished files at most every 2 seconds. After a daemon restart the manager reads the journal and starts unfinished jobs again from their parts. Parts older than 7 days are removed. A done job stays in the list for 30 minutes.
-  - title: "Events and the panel"
-    text: |-
-      The manager publishes transfer events on the daemon event stream: state changes, per-file results, and progress at most every 250 ms (`transfer_journal.go:transferManager.progress`). The Copies panel in the client subscribes to them (`internal/app/transfers.go:OS.startTransfersWatch`) and stops watching when no copy is live. A file drop on a pane calls drop-files, which starts the same kind of job toward the pane's host.
-  - title: "Safety at the far end"
-    text: |-
-      Writes that arrive from a link go through an os.Root at the allowed folders and a deny list (`verb_files_confine.go`). The transfer verbs are grant-checked, so a pane with limited grants cannot start a copy outside them. A copy to a tuios:// server uses a separate path: trpclient Put and Get stream the file on the paced TRP bulk lane and resume a cut file the same way.
+how: |-
+  ### A copy is a daemon job
+
+  tuios cp parses each path as local or HOST:path and sends the transfer-start verb (`internal/session/transfer.go:Daemon.verbTransferStart`). The daemon where the copy starts owns it as a `transferJob` in the `transferManager`. At most three jobs run at once (`transferMaxRunning`). The others wait for a slot. `transferManager.run` loops on one job: it takes a slot, calls `attempt`, and on a transient error it waits 1, 2, 3 or 5 seconds and tries again. Pause, cancel and revoke set a stop flag and cancel the attempt context. The CLI waits for events unless you pass --detach.
+
+  ### Ends: local disk or a host daemon
+
+  A `fileEnd` (`transfer_ends.go`) is either this machine or a host. A host end calls file verbs on that host's daemon over a federation stream that `Daemon.dialHostFiles` opens, with a 15 second limit to open it. Bytes go on the bulk lane of the federation link, in 64 KiB frames under a credit window, so they do not delay key presses on the same link. A copy from one host to another runs through the daemon that started it.
+
+  ### One file: part, hash, commit
+
+  `transferManager.copyFile` writes to a part file named by the job id, never to the target. To resume, it compares the SHA-256 of the last 1 MiB of the part with the same range of the source (`transferTailCheck`). When they match, it goes on from the end of the part and hashes the whole source in a second goroutine. A fresh copy hashes as it reads, with a TeeReader. The copy runs through io.CopyBuffer with a 256 KiB buffer and a progress writer. Files with names that usually compress go through flate on a remote leg. After the last byte the job is in the verifying state. The receiving end checks the hash, then `fileEnd.commit` renames the part into place with the mode, time and conflict policy. If the source changed during the copy, the copy fails with a clear message instead of writing a mixed file.
+
+  ### Folders and small files
+
+  A folder walk sends files larger than 8 MiB one by one through copyFile. Files of 8 MiB or less go through one tree stream (`transfer_tree.go:transferManager.treeCopy`) instead of one verb round trip per file. The receiver writes them in batches of 32 files or 8 MiB and syncs a batch with up to 16 workers. Before the copy, `checkAhead` asks the target which files it already holds, so a repeated copy skips them. Conflicts follow --conflict: skip, replace, keep-both or ask.
+
+  ### Journal and restart
+
+  Each job is a JSON `transferRecord` under the state directory in a transfers folder. `transferManager.save` writes it on each state change, and the list of finished files at most every 2 seconds. After a daemon restart the manager reads the journal and starts unfinished jobs again from their parts. Parts older than 7 days are removed. A done job stays in the list for 30 minutes.
+
+  ### Events and the panel
+
+  The manager publishes transfer events on the daemon event stream: state changes, per-file results, and progress at most every 250 ms (`transfer_journal.go:transferManager.progress`). The Copies panel in the client subscribes to them (`internal/app/transfers.go:OS.startTransfersWatch`) and stops watching when no copy is live. A file drop on a pane calls drop-files, which starts the same kind of job toward the pane's host.
+
+  ### Safety at the far end
+
+  Writes that arrive from a link go through an os.Root at the allowed folders and a deny list (`verb_files_confine.go`). The transfer verbs are grant-checked, so a pane with limited grants cannot start a copy outside them. A copy to a tuios:// server uses a separate path: trpclient Put and Get stream the file on the paced TRP bulk lane and resume a cut file the same way.
 refs:
-  - path: "internal/session/transfer.go"
-    line: 1797
-    sym: "Daemon.verbTransferStart"
-    why: "Starts a copy job"
-  - path: "internal/session/transfer.go"
-    line: 229
-    sym: "transferManager"
-    why: "Jobs, slots and parts"
-  - path: "internal/session/transfer.go"
-    line: 85
-    sym: "transferJob"
-    why: "One copy and its state"
-  - path: "internal/session/transfer.go"
-    line: 390
-    sym: "transferManager.run"
-    why: "Retry loop of one job"
-  - path: "internal/session/transfer.go"
-    line: 1265
-    sym: "transferManager.copyFile"
-    why: "Part, resume, hash and commit of one file"
-  - path: "internal/session/transfer_tree.go"
-    line: 732
-    sym: "transferManager.treeCopy"
-    why: "Streams a folder of small files"
-  - path: "internal/session/transfer_ends.go"
-    line: 22
-    sym: "fileEnd"
-    why: "Local disk or a host daemon"
-  - path: "internal/session/transfer_ends.go"
-    line: 772
-    sym: "Daemon.dialHostFiles"
-    why: "Opens a bulk stream to a host"
-  - path: "internal/session/transfer_ends.go"
-    line: 462
-    sym: "fileEnd.commit"
-    why: "Checks the hash and renames the part"
-  - path: "internal/session/transfer_journal.go"
-    line: 30
-    sym: "transferRecord"
-    why: "Journal entry of a job"
-  - path: "internal/session/transfer_journal.go"
-    line: 161
-    sym: "transferManager.progress"
-    why: "Progress events, at most every 250 ms"
-  - path: "internal/federation/bulk.go"
-    line: 63
-    sym: "window"
-    why: "Credit window of the bulk lane"
-  - path: "internal/app/transfers.go"
-    line: 101
-    sym: "OS.startTransfersWatch"
-    why: "The Copies panel watches events"
-  - path: "cmd/tuios/cp_command.go"
-    line: 330
-    sym: "runCp"
-    why: "tuios cp"
-  - path: "internal/trplink/transfer.go"
-    line: 82
-    sym: "SendFile"
-    why: "File stream over TRP"
+- path: internal/session/transfer.go
+  line: 1797
+  sym: Daemon.verbTransferStart
+  why: Starts a copy job
+- path: internal/session/transfer.go
+  line: 229
+  sym: transferManager
+  why: Jobs, slots and parts
+- path: internal/session/transfer.go
+  line: 85
+  sym: transferJob
+  why: One copy and its state
+- path: internal/session/transfer.go
+  line: 390
+  sym: transferManager.run
+  why: Retry loop of one job
+- path: internal/session/transfer.go
+  line: 1265
+  sym: transferManager.copyFile
+  why: Part, resume, hash and commit of one file
+- path: internal/session/transfer_tree.go
+  line: 732
+  sym: transferManager.treeCopy
+  why: Streams a folder of small files
+- path: internal/session/transfer_ends.go
+  line: 22
+  sym: fileEnd
+  why: Local disk or a host daemon
+- path: internal/session/transfer_ends.go
+  line: 772
+  sym: Daemon.dialHostFiles
+  why: Opens a bulk stream to a host
+- path: internal/session/transfer_ends.go
+  line: 462
+  sym: fileEnd.commit
+  why: Checks the hash and renames the part
+- path: internal/session/transfer_journal.go
+  line: 30
+  sym: transferRecord
+  why: Journal entry of a job
+- path: internal/session/transfer_journal.go
+  line: 161
+  sym: transferManager.progress
+  why: Progress events, at most every 250 ms
+- path: internal/federation/bulk.go
+  line: 63
+  sym: window
+  why: Credit window of the bulk lane
+- path: internal/app/transfers.go
+  line: 101
+  sym: OS.startTransfersWatch
+  why: The Copies panel watches events
+- path: cmd/tuios/cp_command.go
+  line: 330
+  sym: runCp
+  why: tuios cp
+- path: internal/trplink/transfer.go
+  line: 82
+  sym: SendFile
+  why: File stream over TRP
 ties:
-  - system: "daemon"
-    dir: "both"
-    via:
-      - "transfer-start"
-      - "EventTransfer"
-      - "EventTransferProgress"
-    mode: "async"
-    critical: true
-    text: "Jobs live in the daemon and report through its event stream."
-  - system: "hosts"
-    dir: "out"
-    via:
-      - "dialHostFiles"
-      - "OpenConnectionAs"
-      - "file-read"
-      - "file-commit"
-    mode: "async"
-    critical: true
-    text: "A host leg runs file verbs on the far daemon over a federation bulk stream."
-  - system: "cli"
-    dir: "in"
-    via:
-      - "cmd-cp"
-      - "cmd-transfers"
-      - "transfer-start"
-    mode: "sync"
-    critical: false
-    text: "tuios cp and tuios transfers are the command surface."
-  - system: "client"
-    dir: "in"
-    via:
-      - "startTransfersWatch"
-      - "transfer-list"
-      - "transfer-pause"
-    mode: "async"
-    critical: false
-    text: "The Copies panel lists jobs and pauses, resumes or cancels them."
-  - system: "input"
-    dir: "in"
-    via:
-      - "drop-files"
-      - "FileDragRelease"
-    mode: "async"
-    critical: false
-    text: "A drop on a pane or a drag from the rail starts a copy."
-  - system: "trp"
-    dir: "both"
-    via:
-      - "trpclient.Put"
-      - "trpclient.Get"
-      - "SendFile"
-      - "ReceiveFile"
-    mode: "async"
-    critical: false
-    text: "A copy to a tuios:// server rides the paced TRP bulk lane."
-  - system: "sessions"
-    dir: "out"
-    via:
-      - "transferRecord"
-    mode: "async"
-    critical: false
-    text: |-
-      The journal sits in the state directory beside the session files, so copies survive a restart.
-  - system: "sidebar"
-    dir: "in"
-    via:
-      - "file-list"
-      - "armFileDrag"
-    mode: "async"
-    critical: false
-    text: "Files listed in the rail can be dragged onto a pane to copy them."
-  - system: "config"
-    dir: "in"
-    via:
-      - "LinkPolicy.FilesRoots"
-    mode: "sync"
-    critical: false
-    text: "The link policy sets the folders a link may write."
+- to: daemon
+  dir: both
+  over: transfer-start, EventTransfer, EventTransferProgress
+  mode: async
+  why: Jobs live in the daemon and report through its event stream.
+  critical: true
+- to: hosts
+  dir: out
+  over: dialHostFiles, OpenConnectionAs, file-read, file-commit
+  mode: async
+  why: A host leg runs file verbs on the far daemon over a federation bulk stream.
+  critical: true
+- to: cli
+  dir: in
+  over: cmd-cp, cmd-transfers, transfer-start
+  mode: sync
+  why: tuios cp and tuios transfers are the command surface.
+  critical: false
+- to: client
+  dir: in
+  over: startTransfersWatch, transfer-list, transfer-pause
+  mode: async
+  why: The Copies panel lists jobs and pauses, resumes or cancels them.
+  critical: false
+- to: input
+  dir: in
+  over: drop-files, FileDragRelease
+  mode: async
+  why: A drop on a pane or a drag from the rail starts a copy.
+  critical: false
+- to: trp
+  dir: both
+  over: trpclient.Put, trpclient.Get, SendFile, ReceiveFile
+  mode: async
+  why: A copy to a tuios:// server rides the paced TRP bulk lane.
+  critical: false
+- to: sessions
+  dir: out
+  over: transferRecord
+  mode: async
+  why: The journal sits in the state directory beside the session files, so copies survive a restart.
+  critical: false
+- to: sidebar
+  dir: in
+  over: file-list, armFileDrag
+  mode: async
+  why: Files listed in the rail can be dragged onto a pane to copy them.
+  critical: false
+- to: config
+  dir: in
+  over: LinkPolicy.FilesRoots
+  mode: sync
+  why: The link policy sets the folders a link may write.
+  critical: false
 surfaces:
   commands:
-    - "cmd-cp"
-    - "cmd-transfers"
-    - "cmd-transfers-cancel"
-    - "cmd-transfers-clear"
-    - "cmd-transfers-clear-opened"
-    - "cmd-transfers-pause"
-    - "cmd-transfers-resume"
-    - "cmd-transfers-wait"
-  verbs:
-    - "verb-drop-files"
-    - "verb-file-abort"
-    - "verb-file-check"
-    - "verb-file-commit"
-    - "verb-file-drop-dir"
-    - "verb-file-hash"
-    - "verb-file-list"
-    - "verb-file-mkdir"
-    - "verb-file-preview"
-    - "verb-file-preview-run"
-    - "verb-file-read"
-    - "verb-file-remove"
-    - "verb-file-rename"
-    - "verb-file-stat"
-    - "verb-file-trash"
-    - "verb-file-untrash"
-    - "verb-file-walk"
-    - "verb-transfer-answer"
-    - "verb-transfer-cancel"
-    - "verb-transfer-clear"
-    - "verb-transfer-list"
-    - "verb-transfer-pause"
-    - "verb-transfer-resume"
-    - "verb-transfer-start"
+  - cmd-cp
+  - cmd-transfers
+  - cmd-transfers-cancel
+  - cmd-transfers-clear
+  - cmd-transfers-clear-opened
+  - cmd-transfers-pause
+  - cmd-transfers-resume
+  - cmd-transfers-wait
   keys: []
   config: []
   sidebar: []
-  text: |-
-    tuios cp copies, tuios transfers lists and controls copies, and the Copies panel in the TUI shows them. A file dropped on a pane goes to that pane's machine.
+  features:
+  - verb-drop-files
+  - verb-file-abort
+  - verb-file-check
+  - verb-file-commit
+  - verb-file-drop-dir
+  - verb-file-hash
+  - verb-file-list
+  - verb-file-mkdir
+  - verb-file-preview
+  - verb-file-preview-run
+  - verb-file-read
+  - verb-file-remove
+  - verb-file-rename
+  - verb-file-stat
+  - verb-file-trash
+  - verb-file-untrash
+  - verb-file-walk
+  - verb-transfer-answer
+  - verb-transfer-cancel
+  - verb-transfer-clear
+  - verb-transfer-list
+  - verb-transfer-pause
+  - verb-transfer-resume
+  - verb-transfer-start
 numbers:
-  - metric: "Machine code of its source files"
-    value: 0.54
-    unit: "MB"
-    how: |-
-      go tool nm and addr2line over a linux/amd64 build, text symbols mapped to files by the system paths.
-    rev: "9accc5c2f"
-  - metric: "Jobs that run at once"
-    value: 3
-    unit: "jobs"
-    how: |-
-      transferMaxRunning in internal/session/transfer.go. Further jobs wait for a slot.
-    rev: "9accc5c2f"
-  - metric: "Small file limit of the tree stream"
-    value: 8
-    unit: "MiB"
-    how: |-
-      treeSmallMax in transfer_tree.go. Batches are 32 files or 8 MiB, synced by up to 16 workers.
-    rev: "9accc5c2f"
-  - metric: "Resume check"
-    value: 1
-    unit: "MiB"
-    how: |-
-      transferTailCheck: the SHA-256 of the last 1 MiB of the part must match the source.
-    rev: "9accc5c2f"
-  - metric: "Progress event rate"
-    value: 4
-    unit: "per second at most"
-    how: "transferProgressEvery is 250 ms."
-    rev: "9accc5c2f"
+- what: Machine code of its source files
+  value: 0.54 MB
+  how: go tool nm and addr2line over a linux/amd64 build, text symbols mapped to files by the system paths.
+- what: Jobs that run at once
+  value: 3 jobs
+  how: transferMaxRunning in internal/session/transfer.go. Further jobs wait for a slot.
+- what: Small file limit of the tree stream
+  value: 8 MiB
+  how: treeSmallMax in transfer_tree.go. Batches are 32 files or 8 MiB, synced by up to 16 workers.
+- what: Resume check
+  value: 1 MiB
+  how: 'transferTailCheck: the SHA-256 of the last 1 MiB of the part must match the source.'
+- what: Progress event rate
+  value: 4 per second at most
+  how: transferProgressEvery is 250 ms.
 failure:
-  - when: "The link drops during a copy"
-    then: "The attempt fails with a transient error."
-    recover: |-
-      run waits 1 to 5 seconds and tries again. copyFile resumes from the part after the tail check.
-  - when: "The daemon restarts"
-    then: "Running copies stop."
-    recover: |-
-      The journal brings them back after the restart, and they resume from their parts.
-  - when: "The source file changes during the copy"
-    then: "The copy stops with the message that the file changed."
-    recover: "Copy it again when nothing writes it."
-  - when: "The bytes that arrived do not hash to the source"
-    then: "The part is removed and the copy fails."
-    recover: "Run the copy again."
-  - when: "The target already holds the file"
-    then: "The conflict policy decides."
-    recover: "Pass --conflict skip, replace or keep-both, or answer in the panel."
+- when: The link drops during a copy
+  then: The attempt fails with a transient error.
+  recover: run waits 1 to 5 seconds and tries again. copyFile resumes from the part after the tail check.
+- when: The daemon restarts
+  then: Running copies stop.
+  recover: The journal brings them back after the restart, and they resume from their parts.
+- when: The source file changes during the copy
+  then: The copy stops with the message that the file changed.
+  recover: Copy it again when nothing writes it.
+- when: The bytes that arrived do not hash to the source
+  then: The part is removed and the copy fails.
+  recover: Run the copy again.
+- when: The target already holds the file
+  then: The conflict policy decides.
+  recover: Pass --conflict skip, replace or keep-both, or answer in the panel.
 history:
-  - date: "2026-10-08"
-    version: "v0.9.3"
-    text: "Drop files on a pane on a host, with previews."
-  - date: "2026-10-10"
-    version: "v0.9.3"
-    text: "Copies get a journal and a part each, and link writes are confined."
-  - date: "2026-10-11"
-    version: "v0.9.3"
-    pr: 620
-    text: "tuios cp lands, with the small file tree stream and compression."
-  - date: "2026-10-12"
-    version: "v0.9.3"
-    pr: 636
-    text: "The Copies panel shows copies in the TUI."
-  - date: "2026-10-14"
-    version: "v0.9.3"
-    text: "tuios transfers lists, pauses, resumes and cancels copies."
-  - date: "2026-10-29"
-    version: "v0.12.0"
-    text: "Drag and drop between panes over OSC 72, behind an option."
-  - date: "2026-12-08"
-    version: "main"
-    text: "A cut tuios cp to a tuios:// server resumes and skips a file the target holds."
+- date: '2026-10-08'
+  release: v0.9.3
+  what: Drop files on a pane on a host, with previews.
+- date: '2026-10-10'
+  release: v0.9.3
+  what: Copies get a journal and a part each, and link writes are confined.
+- date: '2026-10-11'
+  release: v0.9.3
+  what: tuios cp lands, with the small file tree stream and compression.
+  pr: 620
+- date: '2026-10-12'
+  release: v0.9.3
+  what: The Copies panel shows copies in the TUI.
+  pr: 636
+- date: '2026-10-14'
+  release: v0.9.3
+  what: tuios transfers lists, pauses, resumes and cancels copies.
+- date: '2026-10-29'
+  release: v0.12.0
+  what: Drag and drop between panes over OSC 72, behind an option.
+- date: '2026-12-08'
+  release: main
+  what: A cut tuios cp to a tuios:// server resumes and skips a file the target holds.
 glossary:
-  - term: "Part file"
-    text: |-
-      A hidden file that holds the bytes of a copy until the hash checks. Then it is renamed into place.
-  - term: "Tail check"
-    text: "The hash of the last 1 MiB of a part, compared with the source before a resume."
-  - term: "Tree stream"
-    text: "One stream that carries many small files, instead of one request per file."
-  - term: "Bulk lane"
-    text: "The link path for file bytes, kept apart from key presses."
-  - term: "Journal"
-    text: "The saved record of each copy, used after a restart."
+- term: Part file
+  def: A hidden file that holds the bytes of a copy until the hash checks. Then it is renamed into place.
+- term: Tail check
+  def: The hash of the last 1 MiB of a part, compared with the source before a resume.
+- term: Tree stream
+  def: One stream that carries many small files, instead of one request per file.
+- term: Bulk lane
+  def: The link path for file bytes, kept apart from key presses.
+- term: Journal
+  def: The saved record of each copy, used after a restart.
 sequences:
-  - id: "cp-resume"
-    title: "tuios cp resumes after a cut"
-    participants:
-      - id: "cli"
-        label: "tuios cp"
-        system: "cli"
-      - id: "dm"
-        label: "Local daemon"
-        system: "daemon"
-      - id: "tm"
-        label: "transferManager"
-        system: "transfer"
-      - id: "far"
-        label: "Host daemon"
-        system: "hosts"
-    steps:
-      - from: "cli"
-        to: "dm"
-        msg: "transfer-start"
-        code:
-          path: "internal/session/transfer.go"
-          line: 1797
-          sym: "Daemon.verbTransferStart"
-      - from: "tm"
-        to: "far"
-        msg: "open bulk stream"
-        code:
-          path: "internal/session/transfer_ends.go"
-          line: 772
-          sym: "Daemon.dialHostFiles"
-      - from: "tm"
-        to: "far"
-        msg: "part bytes"
-        note: "link drops here"
-        code:
-          path: "internal/session/transfer.go"
-          line: 1265
-          sym: "transferManager.copyFile"
-      - from: "tm"
-        to: "tm"
-        msg: "wait, then try again"
-        code:
-          path: "internal/session/transfer.go"
-          line: 390
-          sym: "transferManager.run"
-      - from: "tm"
-        to: "far"
-        msg: "hash last 1 MiB of part"
-        note: "match: go on from the end of the part"
-      - from: "tm"
-        to: "far"
-        msg: "file-commit with SHA-256"
-        code:
-          path: "internal/session/transfer_ends.go"
-          line: 462
-          sym: "fileEnd.commit"
-      - from: "dm"
-        to: "cli"
-        msg: "transfer done event"
+- id: cp-resume
+  title: tuios cp resumes after a cut
+  participants:
+  - id: cli
+    label: tuios cp
+    system: cli
+  - id: dm
+    label: Local daemon
+    system: daemon
+  - id: tm
+    label: transferManager
+    system: transfer
+  - id: far
+    label: Host daemon
+    system: hosts
+  steps:
+  - from: cli
+    to: dm
+    msg: transfer-start
+    code:
+      path: internal/session/transfer.go
+      line: 1797
+      sym: Daemon.verbTransferStart
+  - from: tm
+    to: far
+    msg: open bulk stream
+    code:
+      path: internal/session/transfer_ends.go
+      line: 772
+      sym: Daemon.dialHostFiles
+  - from: tm
+    to: far
+    msg: part bytes
+    note: link drops here
+    code:
+      path: internal/session/transfer.go
+      line: 1265
+      sym: transferManager.copyFile
+  - from: tm
+    to: tm
+    msg: wait, then try again
+    code:
+      path: internal/session/transfer.go
+      line: 390
+      sym: transferManager.run
+  - from: tm
+    to: far
+    msg: hash last 1 MiB of part
+    note: 'match: go on from the end of the part'
+  - from: tm
+    to: far
+    msg: file-commit with SHA-256
+    code:
+      path: internal/session/transfer_ends.go
+      line: 462
+      sym: fileEnd.commit
+  - from: dm
+    to: cli
+    msg: transfer done event
