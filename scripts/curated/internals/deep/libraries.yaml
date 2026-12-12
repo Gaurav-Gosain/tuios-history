@@ -1,0 +1,242 @@
+# Deep page for the libraries. Hand-written; checked against the code at rev.
+id: "libraries"
+rev: "9accc5c2f"
+what: |-
+  Some parts of tuios are small Go libraries that anyone can use in their own programs. tuios.dev/sketch draws Mermaid diagrams as text, SVG or PNG, tuios.dev/shot turns a grid of terminal cells into a PNG, SVG, HTML or ANSI picture, tuios.dev/plot draws charts in terminal cells, and tuios.dev/nitpick checks Go code. For example, tuios mermaid README.md draws the diagrams in a file right in your terminal, and the same library runs the diagram playground on tuios.dev.
+why: |-
+  These parts are useful outside a terminal multiplexer, and a library with its own module, tests and tags keeps a clean API that tuios cannot reach around. It also keeps tuios honest about size: an app that imports only what it uses pays only for that.
+how:
+  - title: "Modules in one repository"
+    text: |-
+      Each library is its own Go module in the tuios repository, with a vanity import path under tuios.dev and its own tags, such as sketch/v0.4.0. go.work lists every module, so tuios builds against the code in the tree, and replace lines in go.mod do the same outside the workspace. just test, vet and lint run over every module. Other libraries in the tree, such as vt, tml, loom, swatch, trp, harness, acp, progstatus and progresume, belong to the systems that use them and have their own pages.
+  - title: "sketch: Mermaid in pure Go"
+    text: |-
+      tuios.dev/sketch parses and draws 33 diagram families, from flowchart, sequence and gantt to sankey, wardley and C4. `sketch.Render` takes diagram text and returns SVG. The text package draws the same diagrams as box-drawing text, and the raster package turns SVG into pixels with no C code. `sketch/core` is the same API with the eight common types (flowchart, sequence, state, class, er, gantt, pie, mindmap) and is about 2.7 MB smaller in a binary. tuios links core. For any other type, `internal/sketchplugin` runs the sketch plugin program, which returns text cells for loom and SVG for pictures. `internal/mermaid` finds the diagrams in a file, colours them from the tuios palette, and writes them as kitty graphics or as text. cmd/sketch-wasm runs sketch in a Web Worker for the playground.
+  - title: "shot: cells to pictures"
+    text: |-
+      tuios.dev/shot holds a `Grid` of resolved cells with text, RGB colours and attributes. `FromScreen` reads one from a terminal emulator, and `shot.Render` writes one format in one call: PNG, SVG, HTML, ANSI or plain text, with an optional window frame. tuios uses it for screenshots, look sharing, screen recording export, previews over the daemon and the screensaver. The mosaic package draws a picture with block glyphs, one foreground and one background colour per cell, the way chafa does. tuios shows that when the host terminal draws no graphics, for example the Linux console or a plain SSH client.
+  - title: "plot: charts as cells"
+    text: |-
+      tuios.dev/plot draws bar, line, area, sparkline, gauge, histogram, heatmap, pie, radar, treemap and a world map into a `plot.Grid`. Each cell holds one grapheme and a role, such as series1 or mute, and the host maps roles to its own colours at its own colour depth. loom uses plot for chart nodes in TML surfaces, and guios draws the same chart nodes.
+  - title: "nitpick: code checks"
+    text: |-
+      tuios.dev/nitpick holds go/analysis analyzers for Go hygiene: swallowed errors, development defaults from the environment, comments that repeat the next line, deep nesting, commented-out code and nolint without a reason. Each rule carries a measured precision from a labelled sample (PRECISION.md), and the nitpick command can limit a report to the lines a change touched. The lint workflow runs it on tuios.
+  - title: "Hot paths and memory"
+    text: |-
+      None of these runs on the key-to-screen path. sketch runs when a diagram appears in a file, a TML node, an agent reply or quick look. mosaic runs once per image on the pane's PTY reader, when graphics fall back to cells. shot runs on demand. The cost that matters most is size, since every library tuios imports adds to one binary.
+refs:
+  - path: "sketch/api.go"
+    line: 51
+    sym: "Render"
+    why: "Diagram text to SVG"
+  - path: "sketch/core/api.go"
+    line: 51
+    sym: "Render"
+    why: "The eight common types, smaller"
+  - path: "internal/mermaid/mermaid.go"
+    why: "Diagrams in files, coloured for tuios"
+  - path: "internal/sketchplugin/sketchplugin.go"
+    why: "Other diagram types through the plugin"
+  - path: "shot/render.go"
+    line: 61
+    sym: "Render"
+    why: "Grid to one format"
+  - path: "shot/resolve.go"
+    line: 145
+    sym: "FromScreen"
+    why: "Reads a grid from an emulator"
+  - path: "shot/mosaic/mosaic.go"
+    line: 129
+    sym: "Encode"
+    why: "Picture to block glyph cells"
+  - path: "plot/grid.go"
+    line: 143
+    sym: "Grid"
+    why: "Chart cells with roles"
+  - path: "nitpick/rules.go"
+    line: 27
+    sym: "Rules"
+    why: "The analyzers and their precision"
+  - path: "cmd/sketch-wasm/main_js.go"
+    why: "sketch in a browser worker"
+ties:
+  - system: "cli"
+    dir: "in"
+    via:
+      - "cmd-mermaid"
+      - "sketch.Render"
+    mode: "sync"
+    critical: false
+    text: "tuios mermaid draws the diagrams of a file."
+  - system: "tml"
+    dir: "in"
+    via:
+      - "loom charts"
+      - "plot.Grid"
+      - "sketchplugin"
+    mode: "sync"
+    critical: false
+    text: "TML chart and diagram nodes draw with plot and sketch."
+  - system: "render"
+    dir: "in"
+    via:
+      - "mosaic.Encode"
+      - "sixel_passthrough"
+    mode: "sync"
+    critical: false
+    text: "Pane images fall back to mosaic cells when the host draws no graphics."
+  - system: "client"
+    dir: "in"
+    via:
+      - "shot.Render"
+      - "FromScreen"
+    mode: "sync"
+    critical: false
+    text: "Screenshots, look sharing, recording export and the screensaver use shot."
+  - system: "daemon"
+    dir: "in"
+    via:
+      - "verb_preview"
+      - "screenshot_grid"
+    mode: "sync"
+    critical: false
+    text: "The daemon renders previews and screenshots with shot."
+  - system: "agents"
+    dir: "in"
+    via:
+      - "inbox_reply_preview"
+      - "internal/mermaid"
+    mode: "sync"
+    critical: false
+    text: "Agent replies show diagrams and previews drawn with sketch and shot."
+  - system: "web"
+    dir: "in"
+    via:
+      - "sketch-wasm"
+      - "webshell diagrams"
+    mode: "sync"
+    critical: false
+    text: "The playground and the browser build draw diagrams with sketch."
+  - system: "guios"
+    dir: "in"
+    via:
+      - "tml_chart"
+      - "tml_media"
+    mode: "sync"
+    critical: false
+    text: "guios draws TML charts and diagrams with plot and sketch."
+  - system: "build"
+    dir: "both"
+    via:
+      - "go.work"
+      - "just test"
+      - "lint.yml"
+    mode: "sync"
+    critical: false
+    text: "The workspace builds every module, and nitpick runs in the lint workflow."
+surfaces:
+  commands:
+    - "cmd-mermaid"
+  verbs: []
+  keys: []
+  config: []
+  sidebar: []
+  text: |-
+    You use these as Go imports under tuios.dev. Inside tuios, tuios mermaid shows sketch, and screenshots and charts show shot and plot.
+numbers:
+  - metric: "sketch render time per diagram"
+    value: "74-78"
+    unit: "us"
+    how: |-
+      BenchmarkRenderCorpus in sketch, -benchmem, count 3: every golden source rendered once per iteration. 17.7 MB and 134,600 allocations per corpus run.
+    rev: "9accc5c2f"
+  - metric: "mosaic encode of an 800x480 picture"
+    value: "3.1-3.7 (half, truecolor) to 15.9-16.6 (octant, 256)"
+    unit: "ms"
+    how: "BenchmarkEncode in shot/mosaic, count 3. 2 allocations and 68 KB per call."
+    rev: "9accc5c2f"
+  - metric: "Machine code in the tuios binary"
+    value: 1.67
+    unit: "MB"
+    how: |-
+      go tool nm and addr2line over a linux/amd64 build, text symbols mapped to files of these modules. sketch is about 1.48 MB of it.
+    rev: "9accc5c2f"
+  - metric: "Go lines without tests: sketch, shot, plot, nitpick"
+    value: "88,138 / 5,099 / 5,063 / 2,662"
+    unit: "lines"
+    how: "wc -l over the non-test .go files of each module."
+    rev: "9accc5c2f"
+  - metric: "Size saved by sketch/core"
+    value: 2.7
+    unit: "MB"
+    how: "As the sketch/core package documents it."
+    rev: "9accc5c2f"
+failure:
+  - when: "A diagram type is not in sketch/core"
+    then: "tuios asks the sketch plugin program to draw it."
+    recover: "Install the sketch plugin, or the diagram shows as source text."
+  - when: "Diagram text does not parse"
+    then: "sketch returns an error with a line and a column."
+    recover: "Fix the source at that place."
+  - when: "The host terminal draws no graphics"
+    then: "Images show as mosaic cells."
+    recover: "Use a terminal with kitty graphics or sixel for full pictures."
+history:
+  - date: "2026-10-13"
+    text: "progstatus/v0.1.0 is the first library tag."
+  - date: "2026-10-17"
+    text: "shot and mosaic move to tuios.dev/shot, with fallback fonts."
+  - date: "2026-10-19"
+    text: |-
+      tuios.dev/plot lands, and sketch starts as a Go port of a Mermaid renderer core with flowcharts.
+  - date: "2026-10-25"
+    text: "Each library gets a page on tuios.dev."
+  - date: "2026-11-18"
+    text: "tuios.dev/nitpick lands as a diff-scoped Go hygiene checker."
+glossary:
+  - term: "Vanity import path"
+    text: |-
+      A Go import path on a project domain, such as tuios.dev/shot, that points to the real repository.
+  - term: "Mermaid"
+    text: "A text format for diagrams."
+  - term: "Mosaic"
+    text: "A picture drawn with block glyphs and two colours per cell."
+  - term: "Role"
+    text: "The name of a theme colour that a chart cell uses, mapped by the host."
+sequences:
+  - id: "mermaid-in-file"
+    title: "tuios mermaid draws a diagram"
+    participants:
+      - id: "cli"
+        label: "tuios mermaid"
+        system: "cli"
+      - id: "mm"
+        label: "internal/mermaid"
+        system: "libraries"
+      - id: "sk"
+        label: "sketch/core"
+        system: "libraries"
+      - id: "pl"
+        label: "sketch plugin"
+        system: "plugins"
+    steps:
+      - from: "cli"
+        to: "mm"
+        msg: "find diagrams in file"
+      - from: "mm"
+        to: "sk"
+        msg: "Supports(src)?"
+        code:
+          path: "sketch/core/api.go"
+          line: 51
+          sym: "Render"
+      - from: "sk"
+        to: "mm"
+        msg: "SVG or text cells"
+      - from: "mm"
+        to: "pl"
+        msg: "other type: ask plugin"
+        note: "only when core does not draw it"
+      - from: "mm"
+        to: "cli"
+        msg: "kitty image or text"
