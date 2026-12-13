@@ -1,11 +1,12 @@
-// The internals board: tuios as a stack of layers, one tower per system and
-// one lit window per feature. A system page explains each system in depth,
-// and a flow is a packet that hops from tower to tower.
+// The internals page: a runtime map of what runs when you use tuios, with a
+// page per system. A flow plays on the map as a packet that hops from part to
+// part, one step at a time.
+import { createRuntimeMap } from './runtime.js';
+
 const GH = 'https://github.com/Gaurav-Gosain/tuios';
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const STEP = 0.62;
 
-// the stack, top to bottom; a layer has a palette slot for its colour
+// the systems by layer, top to bottom; a layer has a palette slot for its colour
 const LAYERS = [
   { id: 'agents', name: 'agents', col: 12, systems: ['agents', 'tml'] },
   { id: 'apps', name: 'other front ends', col: 15, systems: ['web', 'guios', 'mobile'] },
@@ -15,111 +16,42 @@ const LAYERS = [
   { id: 'daemon', name: 'daemon and sessions', col: 8, systems: ['daemon', 'sessions', 'toolkit'] },
   { id: 'vt', name: 'terminal emulator', col: 17, systems: ['vt'] },
   { id: 'os', name: 'OS and PTY', col: 14, systems: ['pty'] },
+  { id: 'side', name: 'libraries and build', col: 11, systems: ['libraries', 'build'] },
 ];
-const SIDE = { id: 'side', name: 'libraries and build', col: 11, systems: ['libraries', 'build'] };
 const SHORT = { daemon: 'Daemon', client: 'Client', pty: 'PTY', vt: 'VT', render: 'Renderer', appearance: 'Themes', layout: 'Layout', input: 'Input', copy: 'Copy mode', config: 'Config', cli: 'CLI', sessions: 'Sessions', sidebar: 'Rail', agents: 'Agents', tml: 'TML', plugins: 'Plugins', hosts: 'Hosts', trp: 'TRP', transfer: 'Transfer', web: 'Web', guios: 'guios', mobile: 'Phone', libraries: 'Libraries', build: 'Build', toolkit: 'Helpers' };
-const TABS = [['overview', 'overview'], ['how', 'how it works'], ['ties', 'ties'], ['features', 'features'], ['sequences', 'sequences'], ['numbers', 'numbers'], ['history', 'history']];
-const ROW_Z = 3.0, ROW_Y = 3.4, GAP = 1.0;
+const TABS = [['overview', 'at a glance'], ['how', 'how it works'], ['ties', 'ties'], ['features', 'features'], ['sequences', 'sequences'], ['history', 'history']];
+// end-to-end figures that a test records; docs/perf.md has the method
+const MEASURED = {
+  'key-to-shell': 'A key shows on screen 8.2 ms after you press it (p50, one pane). The slowest 1% take 9.6 ms.',
+  'output-to-pixels': 'A key shows on screen 8.2 ms after you press it (p50, one pane). The slowest 1% take 9.6 ms.',
+};
 
-export function createBoard({ eng, e, str, S, $, onMove }) {
-  let D = null, sys = [], feats = [], edges = [], flows = [], byId = new Map(), featById = new Map();
-  let layers = [], slabs = [], bbox = { x0: -20, x1: 20, y0: 0, y1: 10, z0: -40, z1: 4 };
-  let view = { k: 'home' }, flow = null, query = '', fquery = '';
+export function createBoard({ S, $ }) {
+  let D = null, sys = [], feats = [], edges = [], flows = [], byId = new Map(), featById = new Map(), layers = [];
+  let view = { k: 'home' }, flow = null, query = '', fquery = '', playing = false, timer = 0, map = null, cwPage = 7.8;
   const deep = new Map(), seqAt = {};
-  const pk = { on: false, path: [], u: 0, len: 0, wait: 0, playing: false };
-
-  // tower size: wider for more features, taller when the faces fill up
-  function size(n) {
-    const w = 5.6, d = 1.8;
-    const per = 2 * Math.floor(w / STEP) + 2 * Math.floor(d / STEP);
-    return { w, d, h: Math.min(2.7, Math.max(1.5, Math.ceil(n / per) * STEP + 0.6)) };
-  }
-
-  function layout() {
-    const all = [...LAYERS, SIDE];
-    const placed = new Set(all.flatMap(l => l.systems));
-    // a system the stack does not name joins the terminal UI layer
-    const extra = sys.filter(s => !placed.has(s.id)).map(s => s.id);
-    layers = LAYERS.map((l, i) => ({ ...l, k: LAYERS.length - 1 - i, list: [...l.systems, ...(l.id === 'tui' ? extra : [])].map(id => byId.get(id)).filter(Boolean) }));
-    // a phone folds a wide layer into two rows, so the stack stays narrow
-    const narrow = innerWidth < 760;
-    let maxW = 0;
-    for (const L of layers) {
-      if (L.list.length > 5) L.list.forEach(s => { s.w = 4.6; });
-      const per = narrow && L.list.length > 4 ? Math.ceil(L.list.length / 2) : L.list.length;
-      L.rows = [];
-      for (let i = 0; i < L.list.length; i += per) L.rows.push(L.list.slice(i, i + per));
-      L.width = Math.max(...L.rows.map(r => r.reduce((a, s) => a + s.w, 0) + GAP * Math.max(0, r.length - 1)), 0);
-      maxW = Math.max(maxW, L.width);
-    }
-    slabs = [];
-    let zAt = 0, yAt = 0;
-    for (const L of [...layers].reverse()) {
-      const n = Math.max(1, L.rows.length);
-      L.rows.forEach((row, ri) => {
-        // a folded row stands behind and above the first, so both show
-        const z = zAt - ri * ROW_Z, y = yAt + ri * ROW_Y * 0.7, rw = row.reduce((a, s) => a + s.w, 0) + GAP * Math.max(0, row.length - 1);
-        let x = -rw / 2;
-        for (const s of row) { s.x = x + s.w / 2; s.z = z; s.y0 = y; s.col = L.col; s.layer = L; x += s.w + GAP; }
-        slabs.push({ x: 0, z, w: L.width + 3, d: ROW_Z - 0.8, y, col: L.col, name: ri ? '' : L.name });
-      });
-      if (!L.rows.length) slabs.push({ x: 0, z: zAt, w: 3, d: ROW_Z - 0.8, y: yAt, col: L.col, name: L.name });
-      zAt -= n * ROW_Z; yAt += ROW_Y * (1 + 0.7 * (n - 1));
-    }
-    // libraries and build stand beside the stack, on a slab of their own
-    const side = SIDE.systems.map(id => byId.get(id)).filter(Boolean);
-    const sx = maxW / 2 + 3, sl = { ...SIDE, k: 1, list: side };
-    side.forEach((s, i) => { s.x = sx + s.w / 2; s.z = -i * ROW_Z; s.y0 = i * ROW_Y; s.col = SIDE.col; s.layer = sl; slabs.push({ x: s.x, z: s.z, w: s.w + 1.4, d: ROW_Z - 0.8, y: s.y0, col: SIDE.col, name: i ? '' : SIDE.name, side: true }); });
-    layers.push(sl);
-    const xs = sys.map(s => s.x), zs = sys.map(s => s.z), ys = sys.map(s => s.y0 + s.h);
-    bbox = { x0: Math.min(...xs) - 4, x1: Math.max(...xs) + (innerWidth < 760 ? 4 : 9), y0: 0, y1: Math.max(...ys), z0: Math.min(...zs) - 3, z1: Math.max(...zs) + 3 };
-  }
+  const page = $('ipage'), stage = $('imap'), strip = $('istrip');
 
   function prepare() {
-    sys = D.systems.map((s, i) => ({ ...s, i, n: 0, first: 0 }));
+    sys = D.systems.map((s, i) => ({ ...s, i, n: 0 }));
     sys.forEach(s => byId.set(s.id, s));
     const order = [...D.features].sort((a, b) => (byId.get(a.system)?.i ?? 999) - (byId.get(b.system)?.i ?? 999) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
     feats = order.filter(f => byId.has(f.system)).map((f, i) => ({ ...f, i }));
-    feats.forEach(f => { const s = byId.get(f.system); if (!s.n) s.first = f.i; s.n++; if (f.id) featById.set(f.id, f); });
-    sys.forEach(s => { s.via = feats.filter(f => f.via === s.id).length; Object.assign(s, size(s.n)); });
-    layout();
+    feats.forEach(f => { byId.get(f.system).n++; if (f.id) featById.set(f.id, f); });
+    // a system no layer names joins the terminal UI layer
+    const placed = new Set(LAYERS.flatMap(l => l.systems));
+    const extra = sys.filter(s => !placed.has(s.id)).map(s => s.id);
+    layers = LAYERS.map(l => ({ ...l, list: [...l.systems, ...(l.id === 'tui' ? extra : [])].map(id => byId.get(id)).filter(Boolean) }));
+    layers.forEach(L => L.list.forEach(s => { s.col = L.col; s.layer = L; }));
     edges = (D.edges || []).filter(ed => byId.has(ed.from) && byId.has(ed.to) && ed.from !== ed.to);
     flows = (D.flows || []).map(f => ({ ...f }));
+    map = createRuntimeMap({
+      root: stage, systems: byId,
+      onOpen: (id) => byId.has(id) && show({ k: 'system', id, tab: 'overview' }),
+      onHover: (n, s) => '<b class="c' + n.col + '">' + esc(n.inner ? map.nodeName(n.id) : n.title) + '</b>' + (s ? '<br>' + esc(first(s.plain)) + '<br><span class="muted">' + esc(s.name) + ', ' + s.n + ' features. Click to open.</span>' : ''),
+    });
   }
-
-  function upload() {
-    const n = sys.length + slabs.length;
-    const sb = eng.f32(11, n * 12);
-    sys.forEach((s, i) => { const [o, l] = str(SHORT[s.id] || s.name); sb.set([s.x, s.z, s.w, s.d, s.h, s.col, s.first, s.n, o, l, 0, s.y0], i * 12); });
-    slabs.forEach((b, j) => sb.set([b.x, b.z, b.w, b.d, 0, b.col, 0, 0, 0, 0, 4, b.y], (sys.length + j) * 12));
-    e.setBoard(n, 0, feats.length);
-    // layer names on the front edge of each slab, at the left
-    const lb = eng.f32(15, slabs.length * 7);
-    slabs.forEach((b, j) => { const [o, l] = str(b.name.toUpperCase()); const L = layers.find(x => x.name === b.name); if (b.side) { lb.set([b.x, b.y, b.z + b.d / 2 + 0.9, o, l, b.col, 2], j * 7); return; } const xr = L && L.list.length ? Math.max(...L.list.map(s => s.x + s.w / 2)) + 1.2 : b.x - b.w / 2 + 0.6; lb.set([xr, b.y, b.z + b.d / 2 - 0.3, o, l, b.col, 1], j * 7); });
-    // a phone shows the layer names in the panel list only
-    e.setBoardLabels(innerWidth < 760 ? 0 : slabs.length);
-    apply();
-  }
-
-  // apply writes the dim and lit states for the current view into the engine
-  function apply() {
-    if (!D) return;
-    const sb = eng.f32(11, (sys.length + slabs.length) * 12), fb = eng.u8(13, feats.length);
-    const lit = new Set(), litFeat = new Set();
-    let dim = false;
-    if (flow) { dim = true; flow.steps.forEach(st => lit.add(st.system)); }
-    const open = view.id;
-    if ((view.k === 'system' || view.k === 'feature') && open) {
-      dim = true; lit.add(open);
-      edges.forEach(ed => { if (ed.from === open) lit.add(ed.to); if (ed.to === open) lit.add(ed.from); });
-    }
-    if (view.k === 'feature') litFeat.add(view.i);
-    const q = query || fquery;
-    if (q) for (const f of feats) if ((!fquery || f.system === open) && match(f, q)) litFeat.add(f.i);
-    sys.forEach((s, i) => { sb[i * 12 + 10] = lit.has(s.id) ? (s.id === open || (flow && flow.steps[flow.at]?.system === s.id) ? 2 : 0) : dim ? 1 : 0; });
-    feats.forEach(f => { fb[f.i] = litFeat.has(f.i) ? 2 : 0; });
-    S.boardSearch = !!q; S.dirty = true;
-  }
+  const first = (t) => String(t || '').split(/(?<=\.)\s/)[0];
 
   const match = (f, q) => (f.name + ' ' + (f.usage || '') + ' ' + (f.plain || '') + ' ' + (f.keys || []).join(' ') + ' ' + f.system).toLowerCase().includes(q);
   const txt = (o) => esc(S.expert ? o.tech || o.plain : o.plain || o.tech);
@@ -180,21 +112,19 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   }
 
   function crumbs() {
-    const parts = ['<a class="lnk" href="#internals">internals</a>'];
+    const parts = ['<a class="lnk" href="#internals">map</a>'];
     const s = view.id && byId.get(view.id);
     if (s) { parts.push('<span class="muted">' + esc(s.layer?.name) + '</span>'); parts.push(view.k === 'system' ? '<b>' + esc(s.name) + '</b>' : sysLink(s)); }
     if (view.k === 'feature') parts.push('<b>' + esc(feats[view.i].name) + '</b>');
-    if (view.k === 'flow' && flow) parts.push('<b>' + esc(flow.title) + '</b>');
     return '<nav class="crumbs" aria-label="Breadcrumb">' + parts.join(' <span class="muted">&rsaquo;</span> ') + '</nav>';
   }
 
-  function home() {
-    let h = '<p>tuios is a stack of <b>' + sys.length + '</b> systems with <b>' + feats.length + '</b> features. Each tower is one system. Each lit window is one feature. Click a tower to read how it works.</p>';
-    const tour = flows.findIndex(f => f.id === 'tour');
-    if (tour >= 0) h += '<p><a class="tour" href="#internals/flow/tour">How tuios works in 5 minutes &rsaquo;</a></p>';
-    h += '<h3>layers, top to bottom</h3>' + layers.map(L => '<div class="grp"><span class="muted">' + esc(L.name) + '</span> ' + L.list.map(s => sysLink(s) + ' <span class="muted">' + s.n + '</span>').join(' ') + '</div>').join('');
-    h += '<h3>watch a flow</h3><ul class="flows">' + flows.filter(f => f.id !== 'tour').map(f => '<li><a class="lnk" href="#internals/flow/' + esc(f.id) + '">&#9656; ' + esc(f.title) + '</a></li>').join('') + '</ul>';
-    return h;
+  // the left column: every system as a chip, by layer
+  function side() {
+    if (query) return searchView();
+    let h = '<p class="muted">The map shows what runs when you use tuios. Click a box or a name to read how it works.</p>';
+    if (flows.some(f => f.id === 'tour')) h += '<p><a class="tour" href="#internals/flow/tour">How tuios works in 5 minutes &rsaquo;</a></p>';
+    return h + layers.filter(L => L.list.length).map(L => '<h3>' + esc(L.name) + '</h3><div class="chips">' + L.list.map(s => '<a class="chip' + (view.id === s.id && view.k !== 'flow' ? ' on' : '') + '" style="--c:var(--p' + s.col + ')" href="#internals/sys/' + esc(s.id) + '">' + esc(SHORT[s.id] || s.name) + ' <span class="muted">' + s.n + '</span></a>').join('') + '</div>').join('');
   }
 
   function searchView() {
@@ -226,7 +156,7 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     const body = document.getElementById('inside-body');
     const fs = parseFloat(getComputedStyle(body || document.body).fontSize) || 13;
     // the panel width is known from the layout, before the panel has finished growing
-    const pw = innerWidth < 760 ? innerWidth - 16 : Math.min(760, innerWidth * 0.52);
+    const pw = page.clientWidth || innerWidth - 16;
     const avail = Math.max(30, Math.floor((pw - 60) / (fs * 0.6)));
     const name = SHORT[s.id] || s.name, bw = name.length + 4;
     const btn = (i, txt) => '<button class="tie" data-tie="' + i + '">' + esc(txt) + '</button>';
@@ -323,20 +253,84 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     return h + Object.entries(byKind).map(([k, l]) => '<details open><summary>' + esc(k) + ' <span class="muted">' + l.length + '</span></summary><ul class="res">' + l.map(f => '<li>' + featLink(f) + (f.plain ? ' <span class="muted">' + esc(f.plain.split(/(?<=\.)\s/)[0]) + '</span>' : '') + '</li>').join('') + '</ul></details>').join('');
   }
 
+  // the system diagram: the system box lists its packages; what calls it stands
+  // on the left, what it calls on the right, each label wrapped to fit
+  function diagram(s, dp) {
+    const ts = tiesOf(s, dp).sort((a, b) => (b.critical ? 1 : 0) - (a.critical ? 1 : 0) || (b.weight || 0) - (a.weight || 0));
+    const left = [], right = [];
+    for (const t of ts) (t.dir === 'in' ? left : t.dir === 'out' ? right : left.length <= right.length ? left : right).push(t);
+    const pk = (s.paths || []).map(p => p.replace(/^internal\//, '').replace(/\/$/, ''));
+    const name = SHORT[s.id] || s.name;
+    const bw = Math.min(26, Math.max(name.length, ...pk.map(p => p.length)) + 4);
+    const avail = Math.floor((page.clientWidth - 48) / cwPage);
+    const nW = Math.max(6, ...ts.map(t => (SHORT[t.other.id] || t.other.name).length)) + 1;
+    const A = Math.min(30, Math.floor((avail - bw) / 2) - nW - 3);
+    const link = (o, w) => '<a href="#internals/sys/' + esc(o.id) + '"><u>' + esc(SHORT[o.id] || o.name) + '</u></a>' + ' '.repeat(Math.max(0, w - (SHORT[o.id] || o.name).length));
+    const lab = (t) => (t.first || t.over || t.mode || '').split(/;\s*/)[0];
+    const pkRows = pk.slice(0, 8).map(p => p.length > bw - 3 ? p.slice(0, bw - 4) + '~' : p);
+    if (A < 12) {
+      // a narrow screen: the box, then the ties as a list that wraps
+      let g = '┌' + '─'.repeat(bw - 2) + '┐\n│ <b>' + esc(name.padEnd(bw - 3)) + '</b>│\n' + pkRows.map(p => '│ <i>' + esc(p.padEnd(bw - 3)) + '</i>│\n').join('') + '└' + '─'.repeat(bw - 2) + '┘';
+      const li = (t, arrow) => '<li>' + arrow + ' <a href="#internals/sys/' + esc(t.other.id) + '">' + esc(SHORT[t.other.id] || t.other.name) + '</a> <span class="muted">' + esc(lab(t)) + '</span></li>';
+      return '<pre class="dia">' + g + '</pre>' + (left.length ? '<p class="muted">calls in</p><ul class="tlist">' + left.slice(0, 8).map(t => li(t, t.dir === 'both' ? '&#8596;' : '&middot;')).join('') + '</ul>' : '') + (right.length ? '<p class="muted">calls out</p><ul class="tlist">' + right.slice(0, 8).map(t => li(t, t.dir === 'both' ? '&#8596;' : '&middot;')).join('') + '</ul>' : '');
+    }
+    // wrap a label into lines of at most A - 2 cells
+    const wrap = (t) => { const out = []; let cur = ''; for (const w of lab(t).split(/\s+/).filter(Boolean)) { const ww = w.length > A - 4 ? w.slice(0, A - 5) + '~' : w; if (cur && cur.length + 1 + ww.length > A - 4) { out.push(cur); cur = ww; } else cur = cur ? cur + ' ' + ww : ww; } if (cur || !out.length) out.push(cur); return out.slice(0, 3); };
+    const MAX = 7, rowsOf = (list) => { const r = []; list.slice(0, MAX).forEach((t, k) => { if (k) r.push(null); wrap(t).forEach((l, j) => r.push({ t, l, j })); }); return r; };
+    const L = rowsOf(left), R = rowsOf(right);
+    const inner = Math.max(L.length, R.length, pkRows.length + 1);
+    const rows = inner + 2, offL = 1 + Math.floor((inner - L.length) / 2), offR = 1 + Math.floor((inner - R.length) / 2);
+    let g = '';
+    for (let r = 0; r < rows; r++) {
+      const a = L[r - offL], b = R[r - offR], topR = r === 0, bot = r === rows - 1;
+      let lhs = ' '.repeat(nW + A);
+      if (a && a.j === 0) lhs = link(a.t.other, nW) + (a.t.dir === 'both' ? '◂' : '─') + '<em>' + esc((' ' + a.l + ' ').padEnd(A - 2, '─')) + '</em>▸';
+      else if (a) lhs = ' '.repeat(nW + 1) + '<em>' + esc((' ' + a.l).padEnd(A - 2)) + '</em> ';
+      const le = topR ? '┌' : bot ? '└' : a && a.j === 0 ? '┤' : '│', re = topR ? '┐' : bot ? '┘' : b && b.j === 0 ? '├' : '│';
+      const body = topR || bot ? '─'.repeat(bw - 2) : r === 1 ? ' <b>' + esc(name.padEnd(bw - 3)) + '</b>' : pkRows[r - 2] ? ' <i>' + esc(pkRows[r - 2].padEnd(bw - 3)) + '</i>' : ' '.repeat(bw - 2);
+      let rhs = '';
+      if (b && b.j === 0) rhs = (b.t.dir === 'both' ? '◂' : '─') + '<em>' + esc((' ' + b.l + ' ').padEnd(A - 2, '─')) + '</em>▸' + link(b.t.other, 0);
+      else if (b) rhs = ' <em>' + esc(' ' + b.l) + '</em>';
+      g += lhs + le + body + re + rhs + '\n';
+    }
+    const more = Math.max(0, left.length - MAX) + Math.max(0, right.length - MAX);
+    return '<pre class="dia">' + g + '</pre>' + (more ? '<p class="muted">' + more + ' more ties are on the ties tab.</p>' : '');
+  }
+
+  // machine code of every system as a bar, this one lit
+  function codeChart(s) {
+    const xs = sys.filter(x => x.mcode).sort((a, b) => b.mcode - a.mcode);
+    if (!xs.length || !s.mcode) return '';
+    const max = xs[0].mcode, kb = (v) => v >= 1024 ? (v / 1024).toFixed(2) + ' MB' : Math.round(v) + ' KB';
+    return '<h4>machine code, by system</h4>' + xs.map(x => '<a class="bar' + (x.id === s.id ? ' on' : '') + '" href="#internals/sys/' + esc(x.id) + '"><span class="n">' + esc(SHORT[x.id] || x.name) + '</span><span class="b" style="width:' + Math.max(1, x.mcode / max * 100) + '%"></span><span class="v">' + kb(x.mcode) + '</span></a>').join('');
+  }
+  // two or three lines to try it: commands first, then keys
+  function tryIt(dp) {
+    const su = dp?.surfaces || {}, out = [];
+    for (const id of [].concat(su.commands || [])) { const f = featById.get(id); if (f?.usage && out.length < 2) out.push('<div class="try"><code>' + esc(f.usage.replace(/ \[flags\]/, '')) + '</code><br><span>' + esc(first(f.plain)) + '</span></div>'); }
+    for (const id of [].concat(su.keys || [])) { const f = featById.get(id); if (f?.keys?.length && out.length < 3) out.push('<div class="try"><kbd>' + esc([].concat(f.keys)[0]) + '</kbd> ' + esc(f.name) + '<br><span>' + esc(first(f.plain)) + '</span></div>'); }
+    return out.length ? '<h4>try it</h4>' + out.join('') : '';
+  }
+
   function systemView(s) {
     const dp = deep.get(s.id), tab = view.tab || 'overview';
-    const has = { overview: 1, how: dp?.how || s.tech, ties: 1, features: 1, sequences: dp?.sequences?.length, numbers: dp?.numbers?.length || s.size, history: dp?.history?.length || s.since };
-    let h = '<h2 class="sys" style="--c:var(--p' + s.col + ')">' + esc(s.name) + '</h2>';
-    h += '<div class="tabs" role="tablist">' + TABS.filter(([k]) => has[k]).map(([k, l]) => '<a role="tab" aria-selected="' + (k === tab) + '" href="' + hashFor({ k: 'system', id: s.id, tab: k }) + '">' + l + '</a>').join('') + '</div><div class="tabbody">';
+    const has = { overview: 1, how: dp?.how || s.tech, ties: 1, features: 1, sequences: dp?.sequences?.length, history: dp?.history?.length || s.since };
+    let h = crumbs() + '<h2 class="sys" style="--c:var(--p' + s.col + ')">' + esc(s.name) + '</h2>';
+    h += '<p class="lead">' + esc(dp?.what || s.plain) + '</p>' + diagram(s, dp);
+    h += '<div class="tabs" role="tablist">' + TABS.filter(([k]) => has[k]).map(([k, l]) => '<a role="tab" aria-selected="' + (k === tab) + '" href="' + hashFor({ k: 'system', id: s.id, tab: k }) + '">' + l + (k === 'features' ? ' <span class="muted">' + s.n + '</span>' : '') + '</a>').join('') + '</div><div class="tabbody">';
     if (tab === 'overview') {
-      h += '<p class="lead">' + esc(dp?.what || s.plain) + '</p>';
+      const t = tryIt(dp), c = codeChart(s);
+      if (t || c) h += '<div class="glance">' + (t ? '<div>' + t + '</div>' : '') + (c ? '<div>' + c + '</div>' : '') + '</div>';
+      const nums = (dp?.numbers || []).filter(x => !/machine code/i.test(x.metric) || /saved/i.test(x.metric));
+      if (nums.length) h += '<h4>numbers</h4><div class="tiles">' + nums.map(x => '<div class="tile" title="' + esc(x.how) + '"><div class="big">' + esc(x.value) + (x.unit ? ' <small>' + esc(x.unit) + '</small>' : '') + '</div><div class="l">' + esc(x.metric) + '</div></div>').join('') + '</div>';
       if (dp?.why) h += '<h4>why it exists</h4><p>' + esc(dp.why) + '</p>';
       if (dp?.surfaces?.text) h += '<h4>where you meet it</h4><p>' + esc(dp.surfaces.text) + '</p>';
       if (s.runs) h += '<h4>how it runs</h4><p>' + esc(s.runs) + '</p>';
       if (s.dataflow) h += '<h4>what goes in and out</h4><p>' + esc(s.dataflow) + '</p>';
+      if (dp?.glossary?.length) h += '<h4>words</h4><dl>' + dp.glossary.map(g => '<dt>' + esc(g.term) + '</dt><dd>' + esc(g.text) + '</dd>').join('') + '</dl>';
       h += '<p class="muted">' + [s.n + ' features', s.since ? 'since ' + esc(s.since) : '', s.lib ? 'library <code>' + esc(s.lib) + '</code>' : '', [].concat(s.docs || []).length ? 'docs ' + docLinks(s.docs) : ''].filter(Boolean).join(' &middot; ') + '</p>';
       if (s.paths?.length) h += '<p class="muted">code: ' + s.paths.map(p => '<a href="' + GH + '/tree/' + esc(D.source.commit) + '/' + esc(p) + '" target="_blank" rel="noopener"><code>' + esc(p) + '</code></a>').join(' ') + '</p>';
-      if (dp?.glossary?.length) h += '<h4>words</h4><dl>' + dp.glossary.map(g => '<dt>' + esc(g.term) + '</dt><dd>' + esc(g.text) + '</dd>').join('') + '</dl>';
+      if (!dp && s.deep) h += '<p class="muted">Loading the page.</p>';
     } else if (tab === 'how') {
       if (Array.isArray(dp?.how)) h += dp.how.map(sec => '<h4>' + esc(sec.title) + '</h4>' + md(sec.text, dp.refs)).join('');
       else if (dp?.how) h += md(dp.how, dp.refs);
@@ -346,7 +340,6 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     } else if (tab === 'ties') h += tiesView(s, dp);
     else if (tab === 'features') h += featuresView(s);
     else if (tab === 'sequences') h += seqView(s, dp);
-    else if (tab === 'numbers') h += dp?.numbers?.length ? '<table class="nums">' + dp.numbers.map(x => '<tr><td>' + esc(x.metric) + '</td><td><b>' + esc(x.value) + (x.unit ? ' ' + esc(x.unit) : '') + '</b></td></tr><tr class="how"><td colspan="2">' + esc(x.how) + '</td></tr>').join('') + '</table>' : '<p>binary size of its packages: <b>' + esc(typeof s.size === 'object' ? JSON.stringify(s.size) : s.size) + '</b></p>';
     else if (tab === 'history') h += dp?.history?.length ? '<ol class="hist">' + dp.history.map(x => '<li><span class="muted">' + esc(x.date) + (x.release ? ' ' + esc(x.release) : '') + '</span> ' + esc(x.text) + (x.pr ? ' <a href="' + GH + '/pull/' + esc(x.pr) + '" target="_blank" rel="noopener">#' + esc(x.pr) + '</a>' : '') + '</li>').join('') + '</ol>' : '<p>since ' + esc(s.since) + '</p>';
     return h + '</div>';
   }
@@ -365,37 +358,40 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     return h;
   }
 
-  function flowView() {
-    const f = flow;
-    let h = '<h2>' + esc(f.title) + '</h2><p>' + txt(f) + '</p><ol class="steps">' + f.steps.map((st, i) => '<li class="' + (i === f.at ? 'on' : i < f.at ? 'done' : '') + '"><button class="lnk" data-step="' + i + '"><b>' + esc(byId.get(st.system)?.name) + '</b></button> ' + txt(st) + (S.expert && st.code ? '<br>' + codeLink(st.code) : '') + '</li>').join('') + '</ol>';
-    return h + '<div class="nav"><button data-act="prev">&larr; back</button><button data-act="play">' + (pk.playing ? 'pause' : 'play') + '</button><button data-act="next">next &rarr;</button></div>';
+  // the strip under the map: the caption of the current step and every flow
+  function stripView() {
+    let cap;
+    if (flow) {
+      const st = flow.steps[flow.at], s = byId.get(st.system), n = flow.node;
+      cap = '<div class="ch"><b class="ft">' + esc(flow.title) + '</b> <span class="muted">step ' + (flow.at + 1) + ' of ' + flow.steps.length + (n ? ', in the ' + esc(map.nodeName(n.id)) : '') + '</span>'
+        + '<span class="ctl"><button data-act="prev" aria-label="Back one step">&larr;</button><button data-act="play">' + (playing ? 'pause' : 'play') + '</button><button data-act="next" aria-label="Next step">&rarr;</button><button data-act="close">map</button></span></div>'
+        + '<p class="st">' + txt(st) + ' <span class="muted">' + sysLink(s) + (S.expert && st.code ? ' &middot; ' + codeLink(st.code) : '') + '</span></p>'
+        + '<div class="dots">' + flow.steps.map((_, i) => '<button data-step="' + i + '" class="' + (i === flow.at ? 'on' : i < flow.at ? 'done' : '') + '" aria-label="Step ' + (i + 1) + '"></button>').join('') + '</div>'
+        + (MEASURED[flow.id] ? '<p class="meas">' + esc(MEASURED[flow.id]) + ' <a href="' + GH + '/blob/' + esc(D.source.commit) + '/docs/perf.md#2026-08-input-latency" target="_blank" rel="noopener">read the method</a></p>' : '');
+    } else cap = '<div class="ch"><b class="ft">Watch a flow.</b> <span class="muted">Pick one below. A dot moves from part to part, and each step lights up.</span></div><p class="muted keys">In a flow, use the arrow keys or j and k to step. Space pauses the flow. Esc goes back to the map.</p>';
+    return '<div class="cap">' + cap + '</div><div class="flows">' + flows.map((f, i) => '<a class="f' + (flow?.id === f.id ? ' on' : '') + '" href="#internals/flow/' + esc(f.id) + '">' + esc(f.title) + '</a>').join('') + '</div>';
   }
 
   function render() {
-    const b = $('inside-body');
-    const wide = view.k === 'system' || view.k === 'feature';
-    $('inside').classList.toggle('wide', wide);
-    let h = view.k === 'home' ? '' : crumbs();
-    if (query && view.k === 'home') h += searchView();
-    else if (view.k === 'home') h += home();
-    else if (view.k === 'system') h += systemView(byId.get(view.id));
-    else if (view.k === 'feature') h += featureView(feats[view.i]);
-    else if (view.k === 'flow' && flow) h += flowView();
-    b.innerHTML = h;
+    const onPage = view.k === 'system' || view.k === 'feature';
+    $('inside').classList.toggle('paged', onPage);
+    $('inside-body').innerHTML = side();
+    page.hidden = !onPage; stage.hidden = onPage; strip.hidden = onPage;
+    if (onPage) page.innerHTML = view.k === 'system' ? systemView(byId.get(view.id)) : crumbs() + featureView(feats[view.i]);
+    else strip.innerHTML = stripView();
     const fq = $('fq');
-    if (fq) fq.addEventListener('input', () => { fquery = fq.value.trim().toLowerCase(); apply(); const pos = fq.selectionStart; render(); const n = $('fq'); n.focus(); n.setSelectionRange(pos, pos); });
+    if (fq) fq.addEventListener('input', () => { fquery = fq.value.trim().toLowerCase(); const pos = fq.selectionStart; render(); const n = $('fq'); n.focus(); n.setSelectionRange(pos, pos); });
   }
-
-  function focusOn(s, dist) {
-    Object.assign(S.goal, { x: s.x, y: s.y0 + s.h * 0.6, z: s.z, dist, yaw: 0, pitch: 0.3 }); S.dirty = true;
+  function fitMap() {
+    if (!map || stage.hidden) return;
+    // the map takes the room the strip leaves
+    if (innerWidth > 760) stage.style.bottom = (strip.offsetHeight + 10) + 'px'; else stage.style.bottom = '';
+    const r = stage.getBoundingClientRect();
+    map.fit(r.width, r.height);
   }
-  function overview() {
-    const w = bbox.x1 - bbox.x0, tanY = Math.tan((innerWidth < 760 ? 0.85 : 0.7) / 2);
-    const tanX = tanY * innerWidth / innerHeight, frac = innerWidth < 760 ? 0.84 : 0.64, p = 0.3;
-    const vert = (bbox.y1 - bbox.y0) * Math.cos(p) + (bbox.z1 - bbox.z0) * Math.sin(p);
-    const dist = Math.max(w / (2 * tanX * frac), vert / (2 * tanY * (innerWidth < 760 ? 0.72 : 0.9)));
-    Object.assign(S.goal, { x: (bbox.x0 + bbox.x1) / 2, y: (bbox.y0 + bbox.y1) / 2 + (innerWidth < 760 ? vert * 0.1 : 0), z: (bbox.z0 + bbox.z1) / 2, dist, yaw: 0, pitch: p });
-    S.dirty = true;
+  function measure() {
+    const p = document.createElement('pre'); p.className = 'dia'; p.style.cssText = 'position:absolute;visibility:hidden'; p.textContent = 'x'.repeat(50);
+    page.appendChild(p); cwPage = p.getBoundingClientRect().width / 50 || 7.8; p.remove();
   }
 
   async function loadDeep(id) {
@@ -406,61 +402,46 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
   }
 
   function show(v, push = true) {
-    if (v.k !== 'flow') { flow = null; pk.on = false; pk.playing = false; }
+    const was = view;
+    if (v.k !== 'flow') { flow = null; playing = false; clearTimeout(timer); }
     if (v.k === 'system' && v.id !== view.id) fquery = '';
+    if (v.k === 'system' && v.tab === 'numbers') v.tab = 'overview';
     view = v;
     if (push && location.hash !== hashFor(v)) history.pushState(null, '', hashFor(v));
-    if (v.k === 'system') { const s = byId.get(v.id); focusOn(s, 24 + s.h * 2.2); loadDeep(v.id); }
-    if (v.k === 'feature') { const s = byId.get(feats[v.i].system); view.id = s.id; focusOn(s, 12 + s.h * 1.6); }
-    if (v.k === 'flow') { startFlow(v.fi); return; }
-    if (v.k === 'home') overview();
-    apply(); render(); onMove?.();
+    if (v.k === 'system') loadDeep(v.id);
+    if (v.k === 'feature') view.id = feats[v.i].system;
+    if (v.k === 'flow') { render(); fitMap(); startFlow(v.fi); return; }
+    render();
+    if (v.k === 'home') { fitMap(); map.clear(); }
+    if (v.k !== was.k || v.id !== was.id) { page.scrollTop = 0; $('inside').scrollTop = 0; }
+    if (v.k === 'system' && !page.hidden) { measure(); render(); }
   }
-  function startFlow(i) { flow = { ...flows[i], at: 0 }; view = { k: 'flow', id: flows[i].id, fi: i }; goStep(0); pk.playing = !S.reduced; render(); }
-  const top = (s) => [s.x, s.y0 + 0.3 + s.h + 0.2, s.z];
+  function startFlow(i) { flow = { ...flows[i], at: 0 }; view = { k: 'flow', id: flows[i].id, fi: i }; playing = !S.reduced; goStep(0); }
   function goStep(i) {
     if (!flow) return;
-    i = Math.max(0, Math.min(flow.steps.length - 1, i));
-    const from = flow.at; flow.at = i;
-    const s = byId.get(flow.steps[i].system), a = byId.get(flow.steps[from]?.system);
-    if (i === from + 1 && a && a !== s && !S.reduced) {
-      // an arc through the air from one roof to the next
-      const p0 = top(a), p1 = top(s), lift = 2 + Math.hypot(p1[0] - p0[0], p1[2] - p0[2]) * 0.15;
-      pk.path = Array.from({ length: 13 }, (_, k) => { const t = k / 12; return [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t + Math.sin(t * Math.PI) * lift, p0[2] + (p1[2] - p0[2]) * t]; });
-    } else pk.path = [top(s)];
-    pk.len = pathLen(pk.path); pk.u = 0; pk.on = true; pk.wait = 0;
-    focusOn(s, 30);
-    apply(); render();
+    flow.at = Math.max(0, Math.min(flow.steps.length - 1, i));
+    flow.node = map.step(flow, flow.at, S.reduced);
+    strip.innerHTML = stripView();
+    strip.querySelector('.flows a.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    clearTimeout(timer);
+    // a step stays long enough to read its caption
+    if (playing) timer = setTimeout(() => { if (!flow) return; if (flow.at < flow.steps.length - 1) goStep(flow.at + 1); else { playing = false; strip.innerHTML = stripView(); } }, Math.max(3000, (flow.steps[flow.at].plain || '').length * 40));
   }
-  const pathLen = (p) => { let l = 0; for (let i = 1; i < p.length; i++) l += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1], p[i][2] - p[i - 1][2]); return l; };
-  function pointAt(p, u) {
-    for (let i = 1; i < p.length; i++) {
-      const l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1], p[i][2] - p[i - 1][2]);
-      if (u <= l) { const t = l ? u / l : 0; return p[i - 1].map((v, k) => v + (p[i][k] - v) * t); }
-      u -= l;
-    }
-    return p[p.length - 1];
+  function setPlay(on) { playing = on; if (on && flow.at === flow.steps.length - 1) goStep(0); else goStep(flow.at); }
+
+  // keys: arrows or j/k step a flow, space pauses it, Escape goes back to the map
+  function key(ev) {
+    const k = ev.key;
+    if (ev.target.closest?.('input, textarea')) return false;
+    if (k === 'Escape') { if (view.k !== 'home') { show({ k: 'home' }); return true; } return false; }
+    if (view.k !== 'flow' || !flow) return false;
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'j' || k === 'l') { playing = false; goStep(flow.at + 1); return true; }
+    if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'k' || k === 'h') { playing = false; goStep(flow.at - 1); return true; }
+    if (k === ' ') { setPlay(!playing); return true; }
+    return false;
   }
 
-  function tick(dt, cb) {
-    cb[45] = 1; cb[49] = (query || fquery) ? 1 : 0; cb[48] = pk.on ? 1 : 0;
-    if (!pk.on) return;
-    if (pk.u < pk.len) { pk.u = Math.min(pk.len, pk.u + dt * 14); S.dirty = true; }
-    else if (pk.playing && flow) { pk.wait += dt; if (pk.wait > 2.6) { if (flow.at < flow.steps.length - 1) goStep(flow.at + 1); else { pk.playing = false; render(); } } }
-    const [x, y, z] = pointAt(pk.path, pk.u); cb[46] = x; cb[47] = z; cb[50] = y;
-  }
-
-  function select(id) {
-    if (id >= 600000) { const f = feats[id - 600000]; if (f) show({ k: 'feature', i: f.i, id: f.system }); }
-    else if (id >= 500000 && sys[id - 500000]) show({ k: 'system', id: sys[id - 500000].id, tab: 'overview' });
-  }
-  function hoverText(id) {
-    if (id >= 600000) { const f = feats[id - 600000]; return f ? f.name + ' · ' + f.kind : ''; }
-    if (id >= 500000) { const s = sys[id - 500000]; return s ? s.name + ' · ' + s.n + ' features' : ''; }
-    return '';
-  }
-
-  $('inside-body').addEventListener('click', (ev) => {
+  $('inside').addEventListener('click', (ev) => {
     const a = ev.target.closest('a[href^="#internals"]');
     if (a) { ev.preventDefault(); query = ''; $('iq').value = ''; const v = parse(a.getAttribute('href')); if (v) show(v); return; }
     const t = ev.target.closest('button'); if (!t) return;
@@ -469,27 +450,28 @@ export function createBoard({ eng, e, str, S, $, onMove }) {
     else if (d.seq && s) { seqAt[s.id + ':i'] = +d.seq; render(); }
     else if (d.seqstep && s) { seqAt[s.id + ':' + (seqAt[s.id + ':i'] || 0)] = +d.seqstep; render(); }
     else if (d.seqmove && s) { const k = s.id + ':' + (seqAt[s.id + ':i'] || 0); const n = (deep.get(s.id)?.sequences?.[seqAt[s.id + ':i'] || 0]?.steps.length || 1) - 1; seqAt[k] = Math.max(0, Math.min(n, (seqAt[k] || 0) + +d.seqmove)); render(); }
-    else if (d.step) { pk.playing = false; goStep(+d.step); }
-    else if (d.act === 'next') { pk.playing = false; goStep(flow.at + 1); }
-    else if (d.act === 'prev') { pk.playing = false; goStep(flow.at - 1); }
-    else if (d.act === 'play') { pk.playing = !pk.playing; if (pk.playing && flow.at === flow.steps.length - 1) goStep(0); render(); }
+    else if (d.step && flow) { playing = false; goStep(+d.step); }
+    else if (d.act === 'next' && flow) { playing = false; goStep(flow.at + 1); }
+    else if (d.act === 'prev' && flow) { playing = false; goStep(flow.at - 1); }
+    else if (d.act === 'play' && flow) setPlay(!playing);
+    else if (d.act === 'close') show({ k: 'home' });
   });
   addEventListener('popstate', () => { if (S.mode !== 'internals' || !D) return; const v = parse(location.hash); if (v) show(v, false); });
-  $('iq').addEventListener('input', () => { query = $('iq').value.trim().toLowerCase(); if (query && view.k !== 'home') show({ k: 'home' }); else { apply(); render(); } });
+  addEventListener('resize', () => { if (S.mode !== 'internals' || !D) return; fitMap(); if (view.k === 'system') { measure(); render(); } });
+  $('iq').addEventListener('input', () => { query = $('iq').value.trim().toLowerCase(); $('inside-body').innerHTML = side(); });
   $('depth').addEventListener('click', () => { S.expert = !S.expert; $('depth').setAttribute('aria-pressed', S.expert); $('depth').textContent = S.expert ? 'expert' : 'plain'; render(); });
 
   let loading = null;
   return {
     async open() {
-      if (!loading) loading = fetch('d/internals.json').then(r => r.json()).then(d => { D = d; prepare(); upload(); });
+      if (!loading) loading = fetch('d/internals.json').then(r => r.json()).then(d => { D = d; prepare(); });
       await loading;
       const v = parse(location.hash) || { k: 'home' };
       show(v, false);
       if (!location.hash.startsWith('#internals')) history.replaceState(null, '', '#internals');
     },
-    close() { if (location.hash.startsWith('#internals')) history.replaceState(null, '', location.pathname + location.search); },
-    tick, select, hoverText, show, startFlow, goStep,
-    folded(f, id) { const out = []; for (let i = 0; i < sys.length; i++) if (f[i] === id) out.push({ label: sys[i].name }); return out; },
+    close() { flow = null; playing = false; clearTimeout(timer); map?.show(true); if (location.hash.startsWith('#internals')) history.replaceState(null, '', location.pathname + location.search); },
+    key, show,
     get ready() { return !!D; }, get stats() { return D && { systems: sys.length, features: feats.length, flows: flows.length }; },
   };
 }

@@ -123,9 +123,11 @@ if (fs.existsSync(inside)) {
     fs.mkdirSync(path.join(out, 'deep'), { recursive: true });
     fs.writeFileSync(path.join(out, 'deep', s.id + '.json'), JSON.stringify(d));
   }
+  // machine code of a system in KB, from the number its deep page records
+  const mcode = (d) => { const n = (d?.numbers || []).find(x => /machine code/i.test(x.metric) && !/saved/i.test(x.metric)); const m = n && /([\d.,]+)\s*(MB|KB|kB)\b/.exec(String(n.value) + ' ' + (n.unit || '')); return m ? Math.round(parseFloat(m[1].replace(/,/g, '')) * (/^M/.test(m[2]) ? 1024 : 1)) : 0; };
   const slim = {
     source: m.source,
-    systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since', 'docs', 'size']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code), ...(deepOf(s) ? { deep: true } : {}) })),
+    systems: m.systems.map(s => ({ ...pick(s, ['id', 'name', 'group', 'plain', 'tech', 'runs', 'dataflow', 'lib', 'since', 'docs', 'size']), paths: (s.paths || []).slice(0, 8), keyFiles: (s.keyFiles || []).slice(0, 8).map(code), ...(deepOf(s) ? { deep: true } : {}), ...(mcode(deepOf(s)) ? { mcode: mcode(deepOf(s)) } : {}) })),
     edges: m.edges.map(e => pick(e, ['from', 'to', 'kind', 'weight', 'label'])),
     features: m.features.map(f => ({ ...pick(f, ['id', 'name', 'kind', 'system', 'via', 'usage', 'plain', 'tech', 'keys', 'flags', 'type', 'default', 'related']), ...(f.since ? { since: typeof f.since === 'string' ? f.since : f.since.release || f.since.date } : {}), ...(f.docs ? { docs: Array.isArray(f.docs) ? f.docs.map(u => u.replace('https://tuios.dev/docs/', '')) : f.docs.replace('https://tuios.dev/docs/', '') } : {}), code: (f.code || []).slice(0, 3).map(code) })),
     flows: (m.flows || []).map(fl => ({ ...pick(fl, ['id', 'title', 'plain', 'tech']), steps: fl.steps.map(st => ({ ...pick(st, ['system', 'feature', 'plain', 'tech']), ...(st.code ? { code: code(st.code) } : {}) })) })),

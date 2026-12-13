@@ -246,11 +246,10 @@ export function createUI(ctx) {
       const id = ctx.pickAt(ev.clientX, ev.clientY);
       const hov = id >= 100000 || S.mode !== 'story' ? id : 0;
       if (hov !== S.hover) { S.hover = hov; S.dirty = true; cv.style.cursor = hov ? 'pointer' : ''; }
-      if (S.mode === 'internals') showTip(id >= 500000 ? [{ label: ctx.board.hoverText(id), head: true }, ...(id < 600000 ? ctx.foldedInto(id) : [])] : [], ev.clientX, ev.clientY);
       else showTip(id >= 100000 && id < 300000 ? ctx.foldedInto(id) : [], ev.clientX, ev.clientY);
     }
   });
-  cv.addEventListener('pointerup', (ev) => { if (drag && drag.moved < 6) { const id = ctx.pickAt(ev.clientX, ev.clientY); if (S.mode === 'internals') { if (id >= 500000) ctx.board.select(id); } else if (S.mode === 'explore' || id >= 100000) select(id); else if (S.mode === 'story' && id > 0) ctx.setTime(Math.floor((id - 1) / 8) + 0.5); } drag = null; });
+  cv.addEventListener('pointerup', (ev) => { if (drag && drag.moved < 6) { const id = ctx.pickAt(ev.clientX, ev.clientY); if (S.mode === 'internals') { /* the map is HTML */ } else if (S.mode === 'explore' || id >= 100000) select(id); else if (S.mode === 'story' && id > 0) ctx.setTime(Math.floor((id - 1) / 8) + 0.5); } drag = null; });
   cv.addEventListener('contextmenu', (ev) => ev.preventDefault());
   addEventListener('wheel', (ev) => {
     if (ev.target.closest('.pane')) return;
@@ -264,11 +263,12 @@ export function createUI(ctx) {
     if (ev.target.matches('input, textarea')) return;
     const k = ev.key;
     if (k === '?') { $('keys').hidden = !$('keys').hidden; return; }
-    if (k === 'Escape') { $('keys').hidden = true; hideDetail(); return; }
+    if (k === 'Escape') { $('keys').hidden = true; hideDetail(); if (S.mode === 'internals') ctx.board.key(ev); return; }
     if (k === '/') { ev.preventDefault(); if (S.mode === 'internals') { $('iq').focus(); return; } if (S.mode !== 'explore') ctx.setMode('explore'); $('q').focus(); return; }
     if (k === 'i' && S.mode !== 'internals') { ctx.setMode('internals'); return; }
     if (k === 'e' && S.mode !== 'explore') { ctx.setMode('explore'); return; }
     if ((k === 's' && S.mode === 'explore' && ev.shiftKey) || (k === 's' && S.mode !== 'explore')) { ctx.setMode('story'); return; }
+    if (S.mode === 'internals') { if (ctx.board.key(ev)) ev.preventDefault(); return; }
     if (S.mode === 'story') {
       if (k === 'ArrowRight' || k === 'l' || k === 'PageDown') { ev.preventDefault(); ctx.goChapter(S.timeGoal < 0 ? 0 : ctx.chapterAt(S.timeGoal) + 1); }
       else if (k === 'ArrowLeft' || k === 'h' || k === 'PageUp') { ev.preventDefault(); if (S.timeGoal >= 0 && ctx.chapterAt(S.timeGoal) === 0) ctx.setTime(-1); else ctx.goChapter(ctx.chapterAt(S.timeGoal) - 1); }

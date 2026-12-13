@@ -86,7 +86,8 @@ async function main() {
   function setMode(m) {
     if (m === 'internals') board.open();
     else if (S.mode === 'internals') board.close();
-    S.mode = m; document.body.className = m + (gl2 ? '' : ' nogl'); S.selected = 0; S.dirty = true;
+    S.mode = m;
+    if (S.asleep && m !== 'internals') { S.asleep = false; last = performance.now(); requestAnimationFrame(tick); } document.body.className = m + (gl2 ? '' : ' nogl'); S.selected = 0; S.dirty = true;
     if (m === 'explore') Object.assign(S.goal, reduced ? { x: W / 2 * WG, y: 4, z: 0, dist: 60, yaw: 0, pitch: 0.02 } : { x: (W - 14) * WG, y: 2, z: -2, dist: 50, yaw: -0.8, pitch: 0.36 });
     ui.mode(m);
   }
@@ -96,7 +97,7 @@ async function main() {
     return eng.i32(9, cols * rows)[r * cols + c];
   }
   // the labels the engine folded into pane id this frame ("+N more")
-  function foldedInto(id) { if (S.mode === 'internals') return board.folded(eng.i32(10, 64), id); const f = eng.i32(10, panes.length); const out = []; for (let i = 0; i < panes.length; i++) if (f[i] === id) out.push(panes[i]); return out; }
+  function foldedInto(id) { const f = eng.i32(10, panes.length); const out = []; for (let i = 0; i < panes.length; i++) if (f[i] === id) out.push(panes[i]); return out; }
   S.reduced = reduced;
   // the internals mode stays behind ?internals until its dataset is final
   S.inside = params.has('internals') || params.get('mode') === 'internals' || location.hash.startsWith('#internals');
@@ -152,6 +153,8 @@ async function main() {
   let last = performance.now(), n = 0, fAcc = 0, acc = 0;
   const stats = params.has('stats') ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'stats' }) : null;
   function tick(now) {
+    // the internals page is plain HTML: the 3D loop sleeps until another mode wakes it
+    if (S.mode === 'internals') { S.asleep = true; return; }
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (!reduced) S.t += dt;
     if (S.playing) { S.timeGoal = Math.min(W - 0.001, S.timeGoal + dt * S.playSpeed); if (S.timeGoal >= W - 0.01) S.playing = false; }
@@ -169,8 +172,6 @@ async function main() {
     if (walking) { S.tillyFace = dx > 0 ? 1 : -1; S.tillyX += Math.sign(dx) * Math.min(Math.abs(dx), dt * Math.max(2, Math.abs(dx) * 3)); }
     if (reduced) S.tillyX = tg;
     measurePanels(now);
-    const inside = S.mode === 'internals';
-    if (inside) board.tick(dt, eng.f32(0, 64));
     if (gl2 || moving || S.dirty || now - acc > 120) {
       acc = now;
       const cb = eng.f32(0, 64), c = S.cam;
@@ -181,9 +182,9 @@ async function main() {
       cb[C.rain] = reduced ? 0 : small() ? 0.4 : story ? 1 : 0.5; cb[C.rainFrom] = story && !hero ? S.time - 5 : W - 6;
       cb[C.quality] = small() ? 0 : 1; cb[C.hover] = S.hover; cb[C.reveal] = S.reveal; cb[C.sel] = S.selected;
       cb[C.lights] = reduced ? 0 : 1; cb[C.density] = !story && S.cam.dist < 30 ? 2 : 1; cb[C.moments] = 1;
-      if (!inside) cb[45] = 0; else { cb[C.rain] = 0; cb[C.focus] = -2; }
-      const sxg = small() ? 0 : inside ? Math.min(0.4, 470 / innerWidth) : !story ? 0 : hero ? 0.36 : Math.min(0.45, 520 / innerWidth);
-      const syg = !small() ? 0 : hero ? -0.42 : story ? 0.62 : inside ? 0.5 : 0.4;
+      cb[45] = 0;
+      const sxg = small() ? 0 : !story ? 0 : hero ? 0.36 : Math.min(0.45, 520 / innerWidth);
+      const syg = !small() ? 0 : hero ? -0.42 : story ? 0.62 : 0.4;
       S.shiftX = (S.shiftX ?? sxg) + (sxg - (S.shiftX ?? sxg)) * k; S.shiftY = (S.shiftY ?? syg) + (syg - (S.shiftY ?? syg)) * k;
       cb[C.shiftX] = S.shiftX; cb[C.shiftY] = S.shiftY;
       const chi = chapterAt(S.time);
