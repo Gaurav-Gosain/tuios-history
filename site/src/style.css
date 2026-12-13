@@ -214,6 +214,8 @@ body.internals #world, body.internals #bar { display: none; }
 #iside { left: 16px; top: 64px; bottom: 38px; width: 280px; border-color: var(--s1); }
 #iside .in { max-height: 100%; height: 100%; }
 #iside .title h2 { color: var(--peach); }
+#iside .title { top: -10px; }
+#iside .title > * { line-height: 18px; }
 #inside .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 #inside a.chip { border: 1px solid var(--s1); padding: 0 6px; color: var(--c); text-decoration: none; }
 #inside a.chip:hover, #inside a.chip.on { border-color: var(--peach); background: var(--s0); }
