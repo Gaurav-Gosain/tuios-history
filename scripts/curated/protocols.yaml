@@ -1,0 +1,1059 @@
+# The protocols tuios speaks. Hand-written; scripts/protocols.py checks every
+# code reference against the tuios source and adds the line numbers and dates.
+groups:
+  - id: programs
+    name: 'from programs'
+    col: 9
+    plain: 'The codes a program in a pane writes, and tuios reads.'
+  - id: terminal
+    name: 'to your terminal'
+    col: 14
+    plain: 'What tuios asks of the terminal it runs in, and what it writes there.'
+  - id: parts
+    name: 'between tuios parts'
+    col: 8
+    plain: 'How the daemon, its clients, plugins and scripts talk.'
+  - id: agents
+    name: 'for agents'
+    col: 12
+    plain: 'How coding agents report to tuios and drive it.'
+  - id: machines
+    name: 'across machines'
+    col: 18
+    plain: 'How tuios reaches other computers, phones and browsers.'
+unsupported:
+  - name: OSC 1337
+    plain: 'iTerm2 inline images and user variables. tuios ignores them.'
+  - name: ReGIS and Tektronix
+    plain: 'Old vector graphics modes. tuios ignores them.'
+items:
+- id: core-vt
+  group: programs
+  name: 'The core of a terminal'
+  kind: 'CSI, ESC'
+  short: 'Move the cursor, clear the screen, add colour.'
+  plain: |-
+    Every program that draws in a terminal uses a small set of codes: move the cursor, clear a line, scroll, set a colour. tuios keeps one emulator for each pane that reads all of them, so the pane looks the same as in a plain terminal.
+  example: 'When ls shows folders in blue and files in white, it writes colour codes before each name. tuios reads them and paints the cells.'
+  tech: |-
+    Cursor moves (CUU, CUD, CUF, CUB, CUP, HVP, CHA, VPA, CNL, CPL, HPR, VPR), erase (ED, EL, ECH, DECSED, DECSEL), insert and delete (ICH, DCH, IL, DL), scroll (SU, SD, DECSTBM, DECSLRM with mode 69), tabs (HTS, TBC, CHT, CBT, DECST8C), REP, SGR with 256 colours, true colour, underline styles (4:x) and underline colour (58), DECSCA protected cells, character sets G0 to G3 with DEC special graphics and the UK set, DECSC and DECRC, DECSTR, RIS and DECALN.
+  form: |-
+    ESC [ row ; col H        move the cursor
+    ESC [ 2 J                clear the screen
+    ESC [ 38 ; 2 ; r ; g ; b m   true colour text
+  does: 'Each pane has its own emulator in the daemon. It keeps the screen and the history as cells, so a client that attaches later gets the same picture.'
+  try: 'printf ''\033[1;38;2;250;179;135mpeach and bold\033[0m\n'''
+  code: [vt/handlers.go#registerDefaultCsiHandlers, vt/csi_sgr.go#handleSgr, vt/charset.go]
+  since: start
+- id: modes
+  group: programs
+  name: 'Terminal modes'
+  kind: 'CSI ? h / l'
+  short: 'Switches a program turns on and off.'
+  plain: |-
+    A program can switch terminal features on and off: hide the cursor, stop the line from wrapping, make the arrow keys send other codes. tuios keeps these switches for each pane and remembers them when you reattach.
+  example: 'vim switches the arrow keys to application mode, so it can tell an arrow key from a typed escape.'
+  tech: |-
+    DEC private modes 1 (DECCKM), 6 (DECOM), 7 (DECAWM), 25 (DECTCEM), 69 (DECLRMM), 47, 1047, 1048, 1049, 9, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016, 2004, 2026, 2027 (always set), 2031 and 2048. ANSI modes 4 (IRM) and 20 (LNM). ESC = and ESC > set the keypad mode. A mode tuios does not implement is logged and left alone.
+  form: |-
+    ESC [ ? 25 l      hide the cursor
+    ESC [ ? 7 l       stop autowrap
+    ESC [ ? 1 h       application cursor keys
+  does: 'The modes live in the pane''s emulator. A mode that changes input, such as mouse or paste, changes what tuios sends to that pane.'
+  try: 'printf ''\033[?25l''; sleep 2; printf ''\033[?25h'''
+  code: [vt/mode.go#defaultModes, vt/csi_mode.go#setMode]
+  since: start
+- id: alt-screen
+  group: programs
+  name: 'Alternate screen'
+  kind: 'modes 47, 1047, 1049'
+  short: 'A second screen for full-screen programs.'
+  plain: |-
+    Full-screen programs such as vim, less and htop draw on a second screen. When they quit, your shell comes back with its history as it was.
+  example: 'You open a file in less, read it and press q. The commands you typed before are still there.'
+  tech: |-
+    Mode 1049 saves the cursor, switches to the alternate screen and clears it. Leaving restores the cursor. 47 and 1047 switch without the save. The alternate screen has no scrollback. Kitty images and the kitty keyboard stack are kept per screen.
+  form: |-
+    ESC [ ? 1049 h    enter
+    ESC [ ? 1049 l    leave
+  does: 'tuios keeps both screens for each pane. The memory of a full-screen program''s screen comes back when it leaves.'
+  try: 'printf ''\033[?1049h\033[Hon the second screen''; sleep 2; printf ''\033[?1049l'''
+  code: [vt/csi_mode.go#setAltScreenMode]
+  since: start
+- id: titles
+  group: programs
+  name: 'Window titles'
+  kind: 'OSC 0, 1, 2 and CSI 22 / 23 t'
+  short: 'A program names its window.'
+  plain: |-
+    A program can give its window a name. tuios shows it on the pane's border and on the rail, and a coding agent's title helps tuios tell what it is doing.
+  example: 'ssh names the window after the host, so the pane says which machine you are on.'
+  tech: |-
+    OSC 0 sets the icon name and the title. OSC 1 sets the icon name, OSC 2 the title. Bytes that are not valid UTF-8 are dropped. CSI 22 t pushes the title on a stack and CSI 23 t pops it.
+  form: 'ESC ] 2 ; title BEL'
+  does: 'The title goes to the pane''s name and the rail. Your own terminal''s title follows the focused pane through the host_title setting.'
+  try: 'printf ''\033]2;my build\007'''
+  code: [vt/osc.go#handleTitle, vt/title_stack.go#pushTitle]
+  since: start
+- id: osc-7
+  group: programs
+  name: 'OSC 7 working directory'
+  kind: 'OSC 7'
+  short: 'The shell says which folder it is in.'
+  plain: |-
+    Your shell tells tuios which folder it is in. A new pane then opens in the same folder, and the rail can show the project.
+  example: 'You cd into ~/src/app and split the pane. The new shell starts in ~/src/app.'
+  tech: |-
+    The payload is a file URL, file://host/path. The emulator stores the path and calls the WorkingDirectory callback. OSC 9 ; 9 ; path, the ConEmu form, does the same.
+  form: 'ESC ] 7 ; file://host/path BEL'
+  does: 'The daemon keeps the folder of each pane. New panes, the git section of the rail and the project groups read it.'
+  try: 'printf ''\033]7;file://%s%s\007'' "$(hostname)" "$PWD"'
+  code: [vt/osc.go#handleWorkingDirectory]
+  since: 5606a7d5e
+- id: osc-8
+  group: programs
+  name: 'OSC 8 hyperlinks'
+  kind: 'OSC 8'
+  short: 'Text that is also a link.'
+  plain: |-
+    A program can make text a link, as on a web page. tuios keeps the link on the text and passes it to your terminal, so you can click it.
+  example: 'A compiler prints an error with the file name as a link. You click it and the file opens.'
+  tech: |-
+    OSC 8 ; params ; URI starts a link and OSC 8 ; ; ends it. tuios removes control bytes and percent-encodes every byte outside printable ASCII, because a raw 0x9C inside a link ends the sequence for a parser that reads 8-bit controls. A link longer than 2083 bytes is drawn as plain text.
+  form: 'ESC ] 8 ; ; https://tuios.dev BEL text ESC ] 8 ; ; BEL'
+  does: 'Each cell keeps its link. The renderer writes the link to your terminal as OSC 8 again when it draws the cell.'
+  try: 'printf ''\033]8;;https://tuios.dev\007tuios.dev\033]8;;\007\n'''
+  code: [vt/osc.go#handleHyperlink, vt/osc.go#SetHostHyperlink]
+  since: 7467d9ed7
+- id: notify
+  group: programs
+  name: 'Notifications'
+  kind: 'OSC 9, 99, 777'
+  short: 'A program asks for a desktop notice.'
+  plain: |-
+    A program can ask for a notification when it is done. tuios passes it on, so you hear about a long build even when the pane is out of view.
+  example: 'A test run in another workspace ends. A notice says "tests passed".'
+  tech: |-
+    OSC 9 ; text is the short form. OSC 777 ; notify ; title ; body adds a title. OSC 99 is the kitty notifications protocol, with ids, chunked payloads and replies to queries. OSC 9 ; 4 is progress and OSC 9 ; 9 is a working directory. ConEmu commands 1 to 12 are read and ignored.
+  form: |-
+    ESC ] 9 ; text BEL
+    ESC ] 777 ; notify ; title ; body BEL
+    ESC ] 99 ; ; text ESC \
+  does: 'The text is cut to 200 characters, stripped of control and invisible characters, and sent to your terminal as OSC 9. Inside tmux or screen it is wrapped so it gets through.'
+  try: 'printf ''\033]9;build done\007'''
+  code: [vt/osc.go#handleNotify9, vt/osc.go#handleNotify777, vt/notify99.go, internal/app/host_notify.go#hostNotifySequence]
+  since: 1637eafdc
+- id: progress
+  group: programs
+  name: 'Progress bars'
+  kind: 'OSC 9 ; 4'
+  short: 'A program says how far along it is.'
+  plain: |-
+    A program can say how far along it is. tuios shows the percentage, and on an agent's pane it counts as work in progress.
+  example: 'A package manager reports 40 percent. The pane''s row on the rail shows 40%.'
+  tech: |-
+    OSC 9 ; 4 ; state ; percent. State 0 removes the bar, 1 sets a value, 2 is an error, 3 is busy with no value, 4 is paused. The emulator calls the Progress callback with the state and the percent.
+  form: 'ESC ] 9 ; 4 ; 1 ; 40 BEL'
+  does: 'The rail can show the value. On an agent pane it moves the agent state to working.'
+  try: 'printf ''\033]9;4;1;40\007''; sleep 2; printf ''\033]9;4;0\007'''
+  code: [vt/progress.go#parseProgress, vt/osc.go#handleNotify9]
+  since: 249138a9c
+- id: osc-52
+  group: programs
+  name: 'OSC 52 clipboard'
+  kind: 'OSC 52'
+  short: 'A program copies to your clipboard.'
+  plain: |-
+    A program can put text on your clipboard, even over ssh. tuios takes it and hands it to your own terminal, so a copy in vim on a server lands on your laptop.
+  example: 'You yank a line in vim on a remote machine. You paste it in your browser.'
+  tech: |-
+    OSC 52 ; selection ; base64. The selection is c, p, q, s or 0 to 7, and empty means s0. A payload of ? is a read. tuios sets no clipboard reader, so the read gets an empty answer and a program cannot read your clipboard through tuios.
+  form: 'ESC ] 52 ; c ; aGVsbG8= BEL'
+  does: 'The client writes the text to your system clipboard, with OSC 52 to your terminal or a native clipboard tool.'
+  try: 'printf ''\033]52;c;%s\007'' "$(printf hello | base64)"'
+  code: [vt/osc.go#handleClipboard]
+  since: 40d0771f4
+- id: colours
+  group: programs
+  name: 'Colour queries and palette'
+  kind: 'OSC 4, 10, 11, 12, 104, 110-112'
+  short: 'A program asks for the colours, or sets them.'
+  plain: |-
+    A program can ask what colour the background is, so it picks a light or a dark theme. It can also change the 256 colours of the palette for its pane.
+  example: 'An editor asks for the background colour, sees a dark ground and starts with its dark theme.'
+  tech: |-
+    OSC 4 ; index ; spec sets or (with ?) reports one of 256 palette colours. OSC 10, 11 and 12 are the foreground, background and cursor colour. OSC 104, 110, 111 and 112 reset them. Answers use the rgb:rrrr/gggg/bbbb form and end with the terminator the query used.
+  form: |-
+    ESC ] 11 ; ? BEL
+    answer: ESC ] 11 ; rgb:1e1e/1e1e/2e2e BEL
+  does: 'tuios answers OSC 11 with the ground the client paints, so a program sees the tuios theme. A colour a program sets stays in its pane.'
+  try: 'printf ''\033]11;?\007''; read -rs -t 1 -d $''\a'' r; echo "${r#*;}"'
+  code: [vt/osc.go#handleDefaultColor, vt/osc.go#handlePaletteColor, vt/osc.go#handleResetPaletteColor]
+  since: 4e9f8237a
+- id: colour-scheme
+  group: programs
+  name: 'Light and dark notices'
+  kind: 'mode 2031, CSI ? 996 n'
+  short: 'A program hears when the theme turns light or dark.'
+  plain: |-
+    A program can ask to hear when the theme changes between light and dark. tuios tells it, so the program can follow your theme.
+  example: 'You switch tuios to a light theme. Your editor in a pane changes to its light colours at once.'
+  tech: |-
+    CSI ? 996 n asks for the scheme. The answer is CSI ? 997 ; 1 n for dark or CSI ? 997 ; 2 n for light, read from the reported background. With mode 2031 set, the same notice comes on each change.
+  form: |-
+    ESC [ ? 996 n
+    answer: ESC [ ? 997 ; 1 n
+  does: 'The scheme comes from the background tuios reports for the pane.'
+  try: 'printf ''\033[?996n''; read -rs -t 1 -d n r; echo "${r#*997;}"'
+  code: [vt/color_scheme.go#colorSchemeNotice]
+  since: 771f5f56f
+- id: osc-133
+  group: programs
+  name: 'OSC 133 prompt marks'
+  kind: 'OSC 133'
+  short: 'The shell marks where each prompt and command is.'
+  plain: |-
+    Your shell can mark where each prompt starts, where the command starts and how it ended. tuios then knows where every command is, so you can jump from prompt to prompt and see how long each one ran.
+  example: 'In copy mode you press [ and land on the previous prompt, past a long output.'
+  tech: |-
+    OSC 133 ; A is the prompt start, B the command start, C the output start, D ; exit the end with its exit code. The fresh-line option starts a new line first. tuios stores a marker with the absolute line, the column and the exit code, and keeps the command text at C.
+  form: |-
+    ESC ] 133 ; A BEL   prompt
+    ESC ] 133 ; B BEL   command
+    ESC ] 133 ; C BEL   output
+    ESC ] 133 ; D ; 0 BEL   done, exit 0
+  does: 'Copy mode moves between prompts with ] and [. Time marks show when a command ran, how long it took and its exit code.'
+  try: 'printf ''\033]133;A\007$ \033]133;B\007ls\n\033]133;C\007\033]133;D;0\007'''
+  code: [vt/semantic_osc.go#parseSemanticOSC, vt/osc.go#handleSemanticZone]
+  since: adca4775a
+- id: osc-66
+  group: programs
+  name: 'OSC 66 text sizing'
+  kind: 'OSC 66'
+  short: 'Big text, two to seven rows tall.'
+  plain: |-
+    A program can draw text in a larger size, two to seven rows tall. tuios passes it to your terminal when your terminal can draw it.
+  example: 'A presentation tool shows a slide title in large letters.'
+  tech: |-
+    OSC 66 ; s=N ; text with N from 1 to 7. tuios clears the cells the text covers and hands the sequence, with the cursor position and the scale, to a passthrough that writes it to the host inside a synchronized update.
+  form: 'ESC ] 66 ; s=2 ; Hello BEL'
+  does: 'The scaled text is drawn by your terminal. In tuios the cells under it stay blank. The feature is experimental.'
+  try: 'printf ''\033]66;s=2;big\007\n\n'''
+  code: [vt/osc.go#handleTextSizing, internal/app/text_sizing_passthrough.go]
+  since: cdff775d4
+- id: osc-7501
+  group: programs
+  name: 'OSC 7501 program status'
+  kind: 'OSC 7501'
+  short: 'A program says if it is working, done or waiting for you.'
+  plain: |-
+    A program can tell its terminal what it is doing: working, done, blocked on a question, or failed. tuios shows it on the rail and in the Inbox, so you see at a glance which pane needs you.
+  example: 'A build script reports "working, 40 percent" and then "done". Its row on the rail turns from a spinner to a check.'
+  tech: |-
+    The Program Status Protocol, revision 0.4. The body is key=value pairs split by colons: state (idle, working, done, blocked, error, clear), id, kind (permission, question, auth), progress 0 to 100, app, and base64 title and msg. A sequence over 4096 bytes is dropped whole. OSC 7501 ; ? is the feature query, and the answer is ESC ] 7501 ; ? ST. RIS removes every record.
+  form: 'ESC ] 7501 ; state=working:app=build:progress=40 ESC \'
+  does: 'The daemon keeps up to 256 records for each pane. The rail, the Inbox, list-agents and alerts read them. tuios status writes a report from a script.'
+  try: 'printf ''\033]7501;state=working:app=demo:progress=40\033\\''; sleep 3; printf ''\033]7501;state=done:app=demo\033\\'''
+  code: [progstatus/progstatus.go#Parse, vt/progstatus.go#handleProgramStatus, internal/session/program_status.go]
+  spec: 'https://www.superlogical.com/rex/docs/build/program-status'
+  since: 11737bc6e
+- id: osc-7577
+  group: programs
+  name: 'OSC 7577 program resume'
+  kind: 'OSC 7577'
+  short: 'A program says how to start it again after a restart.'
+  plain: |-
+    A program can tell tuios how to bring it back if the daemon restarts. tuios then offers to start it again, in the same pane, with the same arguments.
+  example: 'You run a long-lived dev server. After a restart, tuios offers to start it again with the same command line.'
+  tech: |-
+    The Program Resume Protocol, revision 0.6. tuios puts a fresh token in OSC7577_TOKEN for the first process of each pane. A report is pid, time and argv (or clear=1), signed with mac = SHA-256 of the body, a colon and the token, in lowercase hex. The terminal checks the mac first, then that the time is within 60 seconds, then the grammar, so text that only passes through a pane, such as cat of a file, cannot make a record. A sequence is at most 2048 bytes with 64 arguments.
+  form: 'ESC ] 7577 ; pid=4242:time=1765600000:argv=...:mac=<64 hex> ESC \'
+  does: 'The daemon checks that the pid is a process of the pane and keeps the record in the state file. After a restart, a restore offers the program as resume_agents says.'
+  try: 'echo "${OSC7577_TOKEN:+this pane can report how to resume}"'
+  code: [progresume/progresume.go#Parse, progresume/progresume.go#Mac, internal/session/program_resume.go]
+  since: 945916e54
+- id: osc-72
+  group: programs
+  name: 'OSC 72 drag and drop'
+  kind: 'OSC 72'
+  short: 'Drag files between programs in panes.'
+  plain: |-
+    A program can say it accepts dropped files, or offer something to drag. tuios carries the drag between panes, so you can drag a file from a file manager in one pane into an editor in another.
+  example: 'You drag a picture from a file manager in one pane and drop it into a chat program in the next pane.'
+  tech: |-
+    The kitty drag and drop protocol: OSC 72 ; metadata ; payload ST. A program announces it accepts drops (t=a) or offers drags (t=o). The terminal sends pointer moves (t=m), the drop (t=M), requested data (t=r) and the events of a drag the program started (t=e). Chunks after the first carry m only, and a data stream ends on an empty chunk with m=0.
+  form: 'ESC ] 72 ; t=a:... ; payload ESC \'
+  does: 'The daemon assembles the chunks and answers. It is off until you set [panes] drag_and_drop, and it works only for panes on this machine.'
+  try: 'echo "Set [panes] drag_and_drop = true, then drag between two panes that run a program that speaks OSC 72."'
+  code: [vt/dnd/dnd.go, internal/session/session.go#PrivateOSC]
+  spec: 'https://sw.kovidgoyal.net/kitty/dnd-protocol/'
+  since: 87caa03f9
+- id: osc-7731
+  group: programs
+  name: 'Pointer capture'
+  kind: 'OSC 7731'
+  short: 'A program takes every mouse event in its pane.'
+  plain: |-
+    A program can ask for every mouse move and click in its pane, including the ones tuios would use itself. Leaving the full screen gives the mouse back.
+  example: 'A drawing program in a pane gets every drag, even with the key that tuios uses to move panes.'
+  tech: |-
+    A tuios code: OSC 7731 ; tuios-pointer-capture ; on or off. Leaving the alternate screen turns it off, so a program that exits without saying so does not keep it.
+  form: 'ESC ] 7731 ; tuios-pointer-capture ; on BEL'
+  does: 'The pane''s window keeps the flag. The input layer sends pointer events to the program while it is on.'
+  try: 'printf ''\033]7731;tuios-pointer-capture;on\007''; sleep 5; printf ''\033]7731;tuios-pointer-capture;off\007'''
+  code: [internal/terminal/pointer_capture.go#parsePointerCapture]
+  since: 07f586e63
+- id: osc-7777
+  group: programs
+  name: 'Editor split navigation'
+  kind: 'OSC 7777'
+  short: 'One key moves between editor splits and tuios panes.'
+  plain: |-
+    An editor plugin tells tuios when the editor has splits of its own. The same key then moves between editor splits first, and to the next tuios pane at the edge.
+  example: 'In Neovim with two splits you press the move-left key. It moves to the left split, and once more to the pane on the left.'
+  tech: |-
+    A tuios code: OSC 7777 ; tuios-nvim-navigator ; focus ; left, right, up or down asks tuios to move focus. OSC 7777 ; tuios-nvim-navigator ; state ; active or inactive says whether the editor handles the key itself.
+  form: 'ESC ] 7777 ; tuios-nvim-navigator ; focus ; left BEL'
+  does: 'tuios moves focus to the pane in that direction, or leaves the key to the editor while it is active.'
+  try: 'printf ''\033]7777;tuios-nvim-navigator;focus;left\007'''
+  code: [internal/terminal/nvim_navigator.go#handleNvimNavigatorOSC]
+  since: 6e02be9f6
+- id: sync-output
+  group: programs
+  name: 'Synchronized output'
+  kind: 'mode 2026'
+  short: 'A program says when its frame is complete.'
+  plain: |-
+    A program can say "hold on, I am drawing" and "done". tuios shows the frame only when it is complete, so you never see half a screen.
+  example: 'A text editor redraws the whole screen when you scroll. You see each screen whole, with no flicker.'
+  tech: |-
+    CSI ? 2026 h begins an update and CSI ? 2026 l ends it. DECRQM on 2026 reports the mode, so a program can detect it. The emulator counts each opening and the time it began.
+  form: |-
+    ESC [ ? 2026 h
+    ... the frame ...
+    ESC [ ? 2026 l
+  does: 'The client holds the pane''s layer while the update is open, then draws it in one frame.'
+  try: 'printf ''\033[?2026h\033[2J\033[Hall at once\033[?2026l\n'''
+  code: [vt/csi_mode.go#setMode, internal/app/render.go]
+  since: 17c4feb2d
+- id: paste
+  group: programs
+  name: 'Bracketed paste'
+  kind: 'mode 2004'
+  short: 'A program can tell a paste from typing.'
+  plain: |-
+    When you paste, tuios marks the start and the end of the text. The program then knows it is a paste, so your shell does not run each pasted line at once.
+  example: 'You paste five commands into your shell. They wait on the prompt until you press Enter.'
+  tech: |-
+    With CSI ? 2004 h set, tuios wraps pasted text in ESC [ 200 ~ and ESC [ 201 ~. tuios removes ESC, the other control characters and bytes that are not valid UTF-8 from a paste, so text that holds ESC [ 201 ~ cannot end the paste early and run as typed input.
+  form: 'ESC [ 200 ~ pasted text ESC [ 201 ~'
+  does: 'The client reads your terminal''s paste, then writes it to the pane with or without the brackets, as the pane''s mode says.'
+  try: 'printf ''\033[?2004h''; cat -v'
+  code: [vt/paste.go#SanitizePaste, vt/csi_mode.go#BracketedPasteEnabled]
+  since: start
+- id: focus-events
+  group: programs
+  name: 'Focus events'
+  kind: 'mode 1004'
+  short: 'A program hears when its pane gains or loses focus.'
+  plain: |-
+    A program can ask to hear when you move to its pane or away from it. tuios tells it, so an editor can save or reload files at the right time.
+  example: 'You leave the editor''s pane, change a file in a shell and come back. The editor reloads the file.'
+  tech: |-
+    With CSI ? 1004 h set, the pane gets CSI I when it gains focus and CSI O when it loses it. A program that turns the mode on gets CSI I at once when its pane has focus.
+  form: |-
+    ESC [ I    focus in
+    ESC [ O    focus out
+  does: 'tuios sends the reports when focus moves between panes.'
+  try: 'printf ''\033[?1004h''; cat -v'
+  code: [vt/focus.go, vt/csi_mode.go#FocusReportingEnabled]
+  since: fb7e65071
+- id: mouse
+  group: programs
+  name: 'Mouse reports'
+  kind: 'modes 9, 1000-1006, 1015, 1016'
+  short: 'Clicks and scrolls go to the program.'
+  plain: |-
+    Programs such as htop, vim and file managers can ask for mouse clicks and scrolls. tuios sends each event to the program in the pane under the pointer, with the position inside that pane.
+  example: 'You click a process in htop. htop selects it, even though htop runs in the third pane of a tiled screen.'
+  tech: |-
+    Report modes 9 (X10), 1000 (press and release), 1002 (drag) and 1003 (all motion). Encodings: default X10, 1005 UTF-8, 1006 SGR, 1015 urxvt and 1016 SGR pixels. X10 reports stop past column 223, where the byte form runs out. Pixel reports are scaled by the pane's cell size.
+  form: |-
+    ESC [ ? 1003 h ESC [ ? 1006 h
+    a click: ESC [ < 0 ; 12 ; 5 M   release: ... m
+  does: 'The client maps your terminal''s mouse event to the pane and its cell, then encodes it as the pane asked.'
+  try: 'printf ''\033[?1000h\033[?1006h''; cat -v'
+  code: [vt/mouse_encode.go, vt/mouse.go]
+  since: start
+- id: kitty-keyboard
+  group: programs
+  name: 'Kitty keyboard protocol'
+  kind: 'CSI > u, CSI < u, CSI ? u, CSI = u'
+  short: 'Every key and modifier, with no guessing.'
+  plain: |-
+    Old terminals send the same code for some different keys, such as Tab and Ctrl+I. A program can ask for the newer keyboard protocol, and tuios then sends every key with its exact modifiers.
+  example: 'An editor binds Ctrl+I and Tab to different actions. With the protocol on, both work.'
+  tech: |-
+    CSI > flags u pushes flags on a stack, CSI < n u pops n entries, CSI = flags ; mode u sets them and CSI ? u reports the current flags as CSI ? flags u. The main and the alternate screen have separate stacks. Keys are then encoded as CSI unicode-key-code ; modifiers u, with event types and alternate keys as the flags ask.
+  form: |-
+    ESC [ > 1 u       push: disambiguate keys
+    ESC [ ? u         query
+    answer: ESC [ ? 1 u
+  does: 'The pane''s flags decide how the client encodes each key it sends there. The prefix key passes through as CSI u when the protocol is on.'
+  try: 'printf ''\033[>1u\033[?u''; read -rs -t 1 -d u r; printf ''\033[<u''; echo "flags: ${r#*?}"'
+  code: [vt/kitty_keyboard.go#registerKittyKeyboardHandlers, internal/keyenc]
+  spec: 'https://sw.kovidgoyal.net/kitty/keyboard-protocol/'
+  since: 4e9f8237a
+- id: modify-other-keys
+  group: programs
+  name: 'modifyOtherKeys'
+  kind: 'CSI > 4 ; n m'
+  short: 'The older way to get exact key codes.'
+  plain: |-
+    Some programs ask for exact key codes the older xterm way. tuios supports it too, so those programs see Ctrl and Alt combinations correctly.
+  example: 'A terminal editor that uses modifyOtherKeys can bind Ctrl+Enter.'
+  tech: |-
+    XTMODKEYS (CSI > 4 ; n m) sets the level, CSI > 4 n resets it and XTQMODKEYS (CSI ? 4 m) asks for it. tuios restores the level, and the main kitty stack, when a client reattaches.
+  form: 'ESC [ > 4 ; 2 m'
+  does: 'The level changes how the client encodes modified keys for the pane.'
+  try: 'printf ''\033[>4;2m''; cat -v'
+  code: [vt/modify_other_keys.go]
+  since: b3cd66796
+- id: kitty-graphics
+  group: programs
+  name: 'Kitty graphics'
+  kind: 'APC G'
+  short: 'Real pictures in a pane.'
+  plain: |-
+    A program can show real pictures in the terminal. tuios keeps track of each picture in each pane and draws it through your terminal, at the right place, even when you move or resize the pane.
+  example: 'An image viewer shows a photo in a pane. You move the pane to the other side of the screen and the photo moves with it.'
+  tech: |-
+    APC G key=value,... ; base64 payload ST. tuios reads the control keys only and passes the payload on. Guest image numbers are mapped to ids the daemon gives, so two panes cannot collide. Transmission by file (t=f, t=t, t=s) is read by tuios itself when your terminal cannot read the path. Unicode placeholders, animation frames (a=f) and queries (a=q) are handled. Images are kept per screen and replayed to a client that attaches.
+  form: 'ESC _ G a=T,f=100,t=d ; <base64 PNG> ESC \'
+  does: 'The client places each image through your terminal''s own graphics, clipped to the pane. Over tuios:// an image goes by its hash, so a client that has it does not get it again.'
+  try: 'kitten icat some-picture.png'
+  code: [vt/emulator.go#registerKittyGraphicsHandler, vt/kitty_parser.go, internal/app/kitty_passthrough.go]
+  spec: 'https://sw.kovidgoyal.net/kitty/graphics-protocol/'
+  since: 2b7f62b7e
+- id: sixel
+  group: programs
+  name: 'Sixel graphics'
+  kind: 'DCS q'
+  short: 'Pictures in the older sixel format.'
+  plain: |-
+    Sixel is an older picture format that many tools still use. tuios decodes it and shows the picture through your terminal when it can draw sixels, or as a kitty image in the browser.
+  example: 'A plotting tool draws a chart in sixels. The chart shows in the pane.'
+  tech: |-
+    DCS P1 ; P2 ; P3 q data ST. The emulator decodes the image and places it at the cursor. DA1 lists attribute 4 only when the client can show sixels, so a program does not send sixels into nothing. CSI ? 1 ; 1 S and related XTSMGRAPHICS queries report the colour registers and the largest size.
+  form: 'ESC P q #0;2;100;0;0 #0 !10~ ESC \'
+  does: 'The daemon records each sixel image with its cell position, so a client that attaches later can draw it. The web client converts it to a kitty image.'
+  try: 'img2sixel some-picture.png'
+  code: [vt/emulator.go#registerSixelGraphicsHandler, vt/sixel_parser.go, vt/sixel_report.go#DeviceAttributes]
+  since: d2e824e72
+- id: device-attributes
+  group: programs
+  name: 'Device attributes'
+  kind: 'DA1, DA2, DA3'
+  short: 'A program asks what kind of terminal this is.'
+  plain: |-
+    A program can ask the terminal what it supports. tuios answers with what it really implements, so the program does not use a feature that is not there.
+  example: 'A program asks for DA1. When the answer lists no sixel support, it can show a text preview instead of a picture.'
+  tech: |-
+    CSI c (DA1) answers CSI ? 62 ; 22 c, with 4 added when sixels can be shown. CSI > c (DA2) answers CSI > 1 ; 10 ; 0 c. CSI = c (DA3) answers DCS ! | 00000000 ST.
+  form: |-
+    ESC [ c
+    answer: ESC [ ? 62 ; 22 c
+  does: 'The answer comes from the pane''s emulator, without a round trip to your terminal.'
+  try: 'printf ''\033[c''; read -rs -t 1 -d c r; echo "${r#*[}"'
+  code: [vt/sixel_report.go#DeviceAttributes, vt/reports.go#registerReportHandlers]
+  since: 6ca11b13c
+- id: xtversion
+  group: programs
+  name: 'XTVERSION'
+  kind: 'CSI > q'
+  short: 'A program asks for the terminal''s name and version.'
+  plain: |-
+    A program can ask for the name and the version of the terminal. tuios answers "tuios" and its version, so a program can turn on what tuios supports.
+  example: 'A program asks for XTVERSION and learns that it runs inside tuios, not a plain xterm.'
+  tech: 'CSI > q answers DCS > | tuios <version> ST. Both emulator backends give the same answer.'
+  form: |-
+    ESC [ > q
+    answer: ESC P > | tuios <version> ESC \
+  does: 'The name is set once when tuios starts, and the version comes from the build.'
+  try: 'printf ''\033[>q''; read -rs -t 1 -d ''\'' r; echo "${r#*|}"'
+  code: [vt/reports.go#XTVersionName, internal/terminal/vt_name.go]
+  since: 31a554ea6
+- id: decrqm
+  group: programs
+  name: 'Mode reports'
+  kind: 'DECRQM, CSI ? n $ p'
+  short: 'A program asks if a feature is on.'
+  plain: |-
+    A program can ask whether a mode is on, off or unknown. tuios answers for each pane, so the program can find out what works before it uses it.
+  example: 'An editor asks about mode 2026 before it uses synchronized output.'
+  tech: |-
+    CSI ? n $ p (DEC modes) and CSI n $ p (ANSI modes) answer CSI ? n ; s $ y, where s is 1 set, 2 reset, 3 permanently set, 4 permanently reset, or 0 not recognised. Only modes the emulator implements report a value.
+  form: |-
+    ESC [ ? 2026 $ p
+    answer: ESC [ ? 2026 ; 2 $ y
+  does: 'The answer comes from the pane''s emulator.'
+  try: 'printf ''\033[?2026$p''; read -rs -t 1 -d y r; echo "${r#*[}"'
+  code: [vt/csi.go#handleRequestMode]
+  since: 0969ed1c9
+- id: xtgettcap
+  group: programs
+  name: 'Settings and capability queries'
+  kind: 'DECRQSS, XTGETTCAP'
+  short: 'A program asks for the current style or a terminfo value.'
+  plain: |-
+    A program can ask for the current text style, the cursor shape or a terminfo capability. tuios answers, so the program does not need a terminfo file that knows tuios.
+  example: 'A program asks whether the terminal has true colour (the RGB capability) and gets yes.'
+  tech: |-
+    DECRQSS (DCS $ q Pt ST) reports the scroll margins (r, s), the SGR pen (m) and the cursor style (SP q). XTGETTCAP (DCS + q hex-name ST) answers TN, colors, Co, RGB, Tc, setrgbf, setrgbb, Su, Smulx, Setulc, Ms, Ss, Se, Cs, Cr, Sync, BE, BD, PS, PE, fe, fd, smxx and rmxx. An unknown name gets DCS 0 + r ST.
+  form: |-
+    ESC P + q 524742 ESC \      (RGB)
+    answer: ESC P 1 + r 524742 ESC \
+  does: 'The answers come from the pane''s emulator. TN reports xterm-256color.'
+  try: 'printf ''\033P+q524742\033\\''; read -rs -t 1 -d ''\'' r; echo "${r#*P}"'
+  code: [vt/csi.go#reportSetting, vt/reports.go#termcapReply]
+  since: 31a554ea6
+- id: reports
+  group: programs
+  name: 'Cursor and status reports'
+  kind: 'DSR, CPR, DECXCPR'
+  short: 'A program asks where the cursor is.'
+  plain: |-
+    A program can ask where the cursor is, or whether the terminal is fine. Shells and line editors use it to draw prompts in the right place.
+  example: 'A shell prompt asks for the cursor column, sees it is not at the start, and adds a line first.'
+  tech: |-
+    CSI 5 n answers CSI 0 n. CSI 6 n answers CSI row ; col R. CSI ? 6 n answers CSI ? row ; col ; 1 R. CSI ? 5 n answers in the DEC form.
+  form: |-
+    ESC [ 6 n
+    answer: ESC [ 12 ; 1 R
+  does: 'The pane''s emulator answers with its own cursor.'
+  try: 'printf ''\033[6n''; read -rs -t 1 -d R r; echo "row;col ${r#*[}"'
+  code: [vt/handlers.go#registerDefaultCsiHandlers]
+  since: start
+- id: xtwinops
+  group: programs
+  name: 'Window size queries'
+  kind: 'XTWINOPS, CSI 14 / 16 / 18 t'
+  short: 'A program asks how big the pane is.'
+  plain: |-
+    A program can ask for the size of its window in characters and in pixels. tuios answers with the size of the pane, so pictures come out the right size.
+  example: 'An image viewer asks for the cell size in pixels, so it scales the picture to fit the pane exactly.'
+  tech: |-
+    CSI 14 t answers CSI 4 ; height ; width t in pixels. CSI 16 t answers CSI 6 ; cell-height ; cell-width t. CSI 18 t answers CSI 8 ; rows ; cols t. CSI 22 t and CSI 23 t push and pop the title.
+  form: |-
+    ESC [ 16 t
+    answer: ESC [ 6 ; 20 ; 10 t
+  does: 'The pixel sizes come from the cell size your terminal reported at start.'
+  try: 'printf ''\033[16t''; read -rs -t 1 -d t r; echo "${r#*[}"'
+  code: [vt/handlers.go#registerDefaultCsiHandlers]
+  since: a9a54261c
+- id: in-band-resize
+  group: programs
+  name: 'In-band resize'
+  kind: 'mode 2048'
+  short: 'A program hears its new size as text.'
+  plain: |-
+    A program can ask to get its new size as a message in its input, instead of a signal. tuios sends it when the pane changes size.
+  example: 'A program running over a link that drops signals still learns that its pane got bigger.'
+  tech: |-
+    With CSI ? 2048 h set, tuios writes CSI 48 ; rows ; cols ; height ; width t at once and on each resize, with the sizes in cells and pixels.
+  form: 'ESC [ 48 ; 40 ; 120 ; 800 ; 1200 t'
+  does: 'The pane''s emulator sends the report when the daemon resizes the pane.'
+  try: 'printf ''\033[?2048h''; cat -v'
+  code: [vt/emulator.go#sendInBandResize]
+  since: 0969ed1c9
+- id: cursor-shape
+  group: programs
+  name: 'Cursor shape and colour'
+  kind: 'DECSCUSR, OSC 12'
+  short: 'A block, a bar or an underline.'
+  plain: |-
+    A program can change the cursor to a block, a bar or an underline, and make it blink. tuios keeps the shape for each pane and shows it on your terminal when that pane has focus.
+  example: 'vim shows a block in normal mode and a bar in insert mode.'
+  tech: |-
+    CSI n SP q: 0 or 1 blinking block, 2 steady block, 3 blinking underline, 4 steady underline, 5 blinking bar, 6 steady bar. OSC 12 sets the cursor colour and OSC 112 resets it. DECRQSS reports the style.
+  form: 'ESC [ 6 SP q'
+  does: 'The shape travels with the pane. The client sets your terminal''s cursor to the focused pane''s shape.'
+  try: 'printf ''\033[6 q''; sleep 2; printf ''\033[2 q'''
+  code: [vt/handlers.go#registerDefaultCsiHandlers, vt/cursor.go]
+  since: a77210335
+- id: host-probe
+  group: terminal
+  name: 'The startup questions'
+  kind: 'CSI 14 t, CSI 16 t, DA1, XTVERSION, OSC 4 / 10 / 11, APC G, XTGETTCAP'
+  short: 'tuios asks your terminal what it can do.'
+  plain: |-
+    When tuios starts, it asks your terminal a few questions: how big a character is in pixels, whether it can draw pictures, what its colours are, and what it is called. The answers decide what tuios turns on.
+  example: 'tuios starts in a terminal that draws kitty images. Pictures in your panes then show as real pictures.'
+  tech: |-
+    One write: CSI 14 t and CSI 16 t for the pixel sizes, a kitty graphics query (APC G i=1,a=q,t=d,f=24,s=1,v=1) and, when a temporary file can be made, a second query by file to learn if the terminal reads paths. DA1 for sixel, XTVERSION for the name, OSC 4 for the 16 colours and OSC 10 and 11 for the ground, and XTGETTCAP for the kitty font keys. An animation probe sends two a=f frame edits to learn if your terminal can change part of an image. A late answer is taken when it comes.
+  form: |-
+    ESC [ 14 t  ESC [ 16 t
+    ESC _ G i=1,a=q,t=d,f=24,s=1,v=1 ; AAAA ESC \
+    ESC [ c   ESC [ > q   ESC ] 11 ; ? ESC \
+  does: 'The answers set HostCapabilities, which decides graphics, true colour, the tuios theme against your terminal''s colours, and how images are sent. The environment can pin each one.'
+  try: 'TUIOS_KITTY_GRAPHICS=0 tuios'
+  code: [internal/app/capabilities.go#ProbeTerminal, internal/app/capabilities.go#writeAnimationProbe, internal/app/capabilities.go#writePaletteQuery]
+  since: 2b7f62b7e
+- id: host-modes
+  group: terminal
+  name: 'The modes tuios asks for'
+  kind: 'modes 1049, 1003, 1006, 1004, 2004, kitty keyboard'
+  short: 'Full screen, the mouse, focus, paste and exact keys.'
+  plain: |-
+    tuios takes the whole terminal, as any full-screen program does. It asks for the mouse, for focus changes, for marked pastes and, where your terminal has it, for the exact keyboard protocol.
+  example: 'You click a pane to focus it and scroll its history with the wheel. Both work because tuios asked your terminal for the mouse.'
+  tech: |-
+    The view sets the alternate screen (1049), all-motion mouse reports (1003) in SGR form (1006), focus reports (1004), bracketed paste (2004) and the kitty keyboard flags tuios wants, which it asks for again when they change. The window title is OSC 2, from the host_title setting.
+  form: |-
+    ESC [ ? 1049 h  ESC [ ? 1003 h  ESC [ ? 1006 h
+    ESC [ ? 1004 h  ESC [ ? 2004 h  ESC [ > flags u
+  does: 'On quit, tuios stops changing the keyboard flags first, so a late answer from your terminal does not land in your shell.'
+  try: 'tuios'
+  code: [internal/app/render.go, internal/app/keyboard_enhancements.go#keyboardEnhancements, internal/app/host_title.go#hostTitle]
+  since: start
+- id: host-frames
+  group: terminal
+  name: 'Frames, whole and small'
+  kind: 'mode 2026, row diff'
+  short: 'Each frame is complete, and only changed rows are sent.'
+  plain: |-
+    tuios draws to your terminal in whole frames, so you never see a frame half done. It sends only the rows that changed, so a typed letter costs one row, not the whole screen.
+  example: 'You type one letter. tuios sends your terminal about 42 bytes for that frame.'
+  tech: |-
+    Every frame is wrapped in CSI ? 2026 h and CSI ? 2026 l. The screen compares each row with the frame shown and diffs only the rows that differ. A keystroke frame on a 200x60 screen diffs one row and writes 41.5 bytes on average.
+  form: 'ESC [ ? 2026 h <changed rows> ESC [ ? 2026 l'
+  does: 'Images and scaled text that go out beside the cells are put inside the same update.'
+  try: 'tuios'
+  code: [internal/app/post_render_writer.go, internal/app/kitty_passthrough.go]
+  since: 17c4feb2d
+- id: host-clipboard
+  group: terminal
+  name: 'Your clipboard'
+  kind: 'OSC 52'
+  short: 'tuios copies to the clipboard through your terminal.'
+  plain: |-
+    When you copy text in tuios, or a program in a pane copies, tuios asks your terminal to put it on the clipboard. It works over ssh too.
+  example: 'You select text in copy mode on a server and press y. The text is on your laptop''s clipboard.'
+  tech: 'The client uses OSC 52 ; c ; base64 through Bubble Tea''s SetClipboard, and a native clipboard tool where one exists.'
+  form: 'ESC ] 52 ; c ; base64 BEL'
+  does: 'A pane''s OSC 52 write is read by the daemon and sent to the client that shows it.'
+  try: 'printf ''\033]52;c;%s\007'' "$(printf ''from tuios'' | base64)"'
+  code: [internal/app/link_open.go]
+  since: c15b3e557
+- id: host-links
+  group: terminal
+  name: 'Links to your terminal'
+  kind: 'OSC 8'
+  short: 'Links in panes stay clickable.'
+  plain: |-
+    A link a program writes, and a bare web address that tuios finds in the text, go to your terminal as real links. You click them as you would outside tuios.
+  example: 'A test runner prints a link to a report. You Ctrl+click it in your terminal and it opens.'
+  tech: |-
+    The renderer writes OSC 8 from the cell loop each time a link starts on a row. The address is percent-encoded outside printable ASCII, and one over 2083 bytes is drawn as plain text.
+  form: 'ESC ] 8 ; ; https://tuios.dev BEL ... ESC ] 8 ; ; BEL'
+  does: 'The address and its parameters are cleaned the same way for every renderer.'
+  try: 'printf ''\033]8;;https://tuios.dev\007a link\033]8;;\007\n'''
+  code: [vt/osc.go#SetHostHyperlink]
+  since: 073e0b081
+- id: host-images
+  group: terminal
+  name: 'Pictures to your terminal'
+  kind: 'APC G, DCS q, OSC 66'
+  short: 'tuios draws pane pictures with your terminal''s graphics.'
+  plain: |-
+    tuios does not turn pictures into text. It sends each picture to your terminal, places it in the right pane and clips it to the pane's edges.
+  example: 'Two panes show two different pictures. Each one stays inside its pane while you resize the layout.'
+  tech: |-
+    Kitty images get ids the daemon gives, so two panes cannot collide. A path your terminal cannot read is read by tuios and sent as data. When your terminal can edit part of an image (a=f), a repaint costs a rectangle instead of a whole picture. Sixel goes out as sixel where your terminal draws it. OSC 66 scaled text goes out at the pane's position.
+  form: 'ESC _ G a=p,i=<id>,... ESC \'
+  does: 'Pictures are hidden while an overlay or copy mode would cover them.'
+  try: 'kitten icat some-picture.png'
+  code: [internal/app/kitty_passthrough.go, internal/app/capabilities.go#writeAnimationProbe]
+  since: 1cb298490
+- id: host-notify
+  group: terminal
+  name: 'Notices to your terminal'
+  kind: 'OSC 9'
+  short: 'A pane''s notice reaches your desktop.'
+  plain: |-
+    When a program asks for a notification, tuios sends it to your terminal, which shows it on your desktop. When tuios itself runs inside tmux or screen, it wraps the notice so it gets through.
+  example: 'A long job in a hidden workspace ends. Your desktop shows its notice.'
+  tech: 'The text is cleaned and cut to 200 characters, then sent as OSC 9. A text that starts with digits and a semicolon gets a space in front, so it cannot read as an OSC 9 sub-command.'
+  form: 'ESC ] 9 ; text BEL'
+  does: 'Inside tmux the notice goes in a tmux passthrough. Inside screen it goes in a screen passthrough, cut into 768-byte parts.'
+  try: 'printf ''\033]9;hello from a pane\007'''
+  code: [internal/app/host_notify.go#hostNotifySequence, internal/app/host_notify.go#guardNumericOSCPrefix]
+  since: d12358021
+- id: host-status
+  group: terminal
+  name: 'Agent states to your terminal'
+  kind: 'OSC 7501'
+  short: 'tuios tells your terminal which agents need you.'
+  plain: |-
+    When tuios runs in a terminal that reads program status, it reports the state of its panes there. Your terminal can then show that an agent inside tuios waits for you.
+  example: 'tuios runs in a terminal block. The block shows "needs input" while an agent in a pane asks a question.'
+  tech: |-
+    The client first sends the query ESC ] 7501 ; ? ESC \. Only when the answer comes does it write reports. agents.host_program_status sends one record for the session (the default) or one for each pane. On exit it clears every record it left.
+  form: 'ESC ] 7501 ; id=pane-3:state=blocked:kind=question ESC \'
+  does: 'An ssh client''s terminal gets no reset when the link ends, so the clear reports go out before tuios stops.'
+  try: 'tuios set-config agents.host_program_status panes'
+  code: [internal/app/host_program_status.go]
+  since: 6f82fda24
+- id: host-resume
+  group: terminal
+  name: 'Resume to your terminal'
+  kind: 'OSC 7577'
+  short: 'tuios tells your terminal how to start it again.'
+  plain: |-
+    When tuios runs in a terminal that can restore programs, it tells that terminal how to start it again, so a restart of your terminal brings tuios back to the same session.
+  example: 'Your terminal restarts after an update. It starts tuios again, attached to the session you had.'
+  tech: |-
+    The client reads the token its terminal gave it in OSC7577_TOKEN, removes it from the environment so panes do not see it, and writes a signed report. When you end the client on purpose it sends the clear report.
+  form: 'ESC ] 7577 ; pid=...:time=...:argv=...:mac=... ESC \'
+  does: 'Only the client process signs. A program in a pane cannot use the terminal''s token.'
+  try: 'echo "${OSC7577_TOKEN:+your terminal gave this shell a resume token}"'
+  code: [internal/app/host_program_resume.go]
+  since: 945916e54
+- id: client-wire
+  group: parts
+  name: 'The client wire'
+  kind: 'unix socket, binary frames, gob'
+  short: 'How a tuios window talks to the daemon.'
+  plain: |-
+    Your panes live in a background program, the daemon. The tuios you see is a client that connects to it. They talk over a local socket in small binary messages, so you can close the client and your programs keep running.
+  example: 'You close your terminal by mistake. You run tuios again, and every pane is where you left it.'
+  tech: |-
+    Each frame is a 4-byte big-endian length, a type byte, a codec byte and the payload. Codec 0 is a gob payload. Codec 2 adds an 8-byte request id before it. Hello and Welcome open the link, then Attach, Input, Resize, PTYOutput for pane bytes, StateSync for the layout, TerminalState for a pane's screen and history, and PTYFrame for a pane sent as frames under a flood. Each side keeps one gob encoder and decoder per message type.
+  form: |-
+    len:uint32  type:uint8  codec:uint8  [reqid:uint64]  payload
+  does: 'The daemon reads the type and charges the memory before it reads the body. Frames are capped below 16 MB.'
+  exchange:
+    - [">", "Hello {version, TERM, size, cell size, graphics}"]
+    - ["<", "Welcome {server version}"]
+    - [">", "Attach {session, size}"]
+    - ["<", "Attached {state} then TerminalState per pane"]
+    - [">", "Input {pane, bytes}"]
+    - ["<", "PTYOutput {pane, bytes}"]
+  try: 'tuios attach'
+  code: [internal/session/protocol.go#WriteMessage, internal/session/protocol.go#ReadMessage, internal/session/codec.go#encodePayload]
+  since: 982260095
+- id: json-verbs
+  group: parts
+  name: 'JSON verbs'
+  kind: 'unix socket, one JSON line per verb'
+  short: 'Drive tuios from any script.'
+  plain: |-
+    Scripts talk to tuios in plain JSON: one line in, one line out. The same socket serves the client and the scripts, so you can drive tuios from a shell, a test or another program with no library.
+  example: 'A script opens three panes for a project, names them and starts a server in one.'
+  tech: |-
+    A connection whose first byte is { speaks JSON. A binary frame starts with 0x00 or 0x01, so the two never collide. One request is one line, at most 12 MiB, answered in order with one line. The verb table has 152 verbs at this commit, and list-verbs prints them. A pane's grants limit what its programs may call, and restrict-connection narrows a connection for good.
+  form: '{"id":1,"verb":"list-sessions"}'
+  exchange:
+    - [">", "{\"id\":1,\"verb\":\"list-sessions\"}"]
+    - ["<", "{\"id\":1,\"result\":{...}}"]
+  does: 'Every tuios command, the MCP server, plugins and the phone app use the same verbs.'
+  try: 'printf ''{"id":1,"verb":"list-sessions"}\n'' | nc -U "$XDG_RUNTIME_DIR/tuios/tuios.sock"'
+  code: [internal/session/verb_protocol.go#VerbDocs]
+  since: 60248b0de
+- id: events
+  group: parts
+  name: 'Event stream'
+  kind: 'subscribe, wait-for'
+  short: 'Hear every change as it happens.'
+  plain: |-
+    A script can subscribe to tuios and hear every change: a pane opens, an agent finishes, a command ends. It can also wait for one thing and go on when it happens.
+  example: 'A script waits until the agent in pane 2 is idle, then runs the tests.'
+  tech: |-
+    subscribe streams events as JSON lines on the connection, with a sequence number so a client can tell what it missed. wait-for blocks until a condition holds or a timeout ends. tuios subscribe prints the stream.
+  form: '{"id":1,"verb":"subscribe","params":{"types":["bell","window-exit"]}}'
+  does: 'Events come from one hub that every pane shares. With no subscriber, a publish costs about 56 ns.'
+  try: 'tuios subscribe'
+  code: [internal/session/verb_protocol.go#VerbDocs]
+  since: 3ce47af85
+- id: hooks
+  group: parts
+  name: 'Hooks'
+  kind: 'shell commands with TUIOS_* variables'
+  short: 'Run your own command when something happens.'
+  plain: |-
+    You can tell tuios to run a command of yours when something happens: a new window, a focus change, an agent that needs you. The facts come in environment variables.
+  example: 'When an agent waits for you and nobody is attached, a hook sends a notice to your phone.'
+  tech: |-
+    Thirteen events, such as after-new-window, after-agent-state, after-command-finished and after-attach, each with one command or a list, run with sh -c. The daemon runs the events it owns, so they fire with nobody attached. The client runs attach, detach, resize, layout and theme events. Every command gets TUIOS_EVENT, TUIOS_SESSION_ID, TUIOS_WINDOW_ID and the rest.
+  form: |-
+    [hooks]
+    after-agent-state = "sh ~/.config/tuios/hooks/phone.sh"
+  does: 'Hooks fire without waiting, except after-new-worktree, which its caller waits for.'
+  try: 'tuios list-hooks'
+  code: [internal/hooks/hooks.go]
+  since: 4952bd95e
+- id: plugins
+  group: parts
+  name: 'Plugins'
+  kind: 'tuios-plugin.toml, processes, verbs'
+  short: 'Add commands, themes and panels.'
+  plain: |-
+    A plugin is a folder with a manifest and any programs you like. tuios runs the programs, and they call tuios through its command line or its socket. tuios asks you before a plugin runs anything.
+  example: 'A plugin adds "Last commits" to the command palette. It opens a popup with the git log of your folder.'
+  tech: |-
+    tuios-plugin.toml has api = 1, an id, and [[process]] entries with run, placement and command. Themes, previewers and screen savers need no program. Each process gets TUIOS_PLUGIN_TOKEN and calls verbs with the grants in [permissions]. A change to the manifest asks for your approval again. A plugin is not sandboxed.
+  form: |-
+    api = 1
+    id = "me.commits"
+    [[process]]
+    id = "show"
+    run = "pane"
+    command = ["./show.sh"]
+  does: 'The daemon starts each process and refuses a verb its grants do not cover.'
+  try: 'tuios plugins new hello'
+  code: [internal/herdrplugin/native.go#NativeManifestName, internal/session/pane_grants.go]
+  since: 631ee01cc
+- id: tml
+  group: parts
+  name: 'TML surfaces'
+  kind: 'TML text or JSON, JSON Patch'
+  short: 'A program draws a panel without drawing it itself.'
+  plain: |-
+    A program or an agent can describe a panel in a small markup, with text, progress bars, lists and buttons, and tuios draws it in a pane, a popup or the dock. The program only sends data, never code.
+  example: 'An agent shows a build card with a progress bar that fills as the build runs.'
+  tech: |-
+    A document is a tree from a fixed catalog with a JSON state store. TML text is a strict XML subset, and TML JSON is the wire form. Bindings such as {state.pct / 100} are expressions with a step budget that cannot loop or call out. Updates are RFC 6902 JSON Patches to the state, and each expression records the paths it reads, so a patch redraws only what it touches. Verbs: tml-open, tml-patch, tml-replace, tml-input, tml-close.
+  form: |-
+    <tml version="1" title="Build">
+      <state>{"pct": 40}</state>
+      <progress value="{state.pct / 100}"/>
+    </tml>
+  does: 'tml-validate checks a document and names the fix for each error.'
+  try: 'tuios tml validate build.tml'
+  code: [tml/doc.go, internal/session/verb_protocol.go#VerbDocs]
+  since: 0acd41c7a
+- id: tape
+  group: parts
+  name: 'Tape scripts'
+  kind: '.tape files'
+  short: 'Record and replay what you do in tuios.'
+  plain: |-
+    A tape is a small script of actions: press keys, run a command, wait for text. tuios can record one while you work and play it back, which is handy for demos and tests.
+  example: 'A tape opens a project layout, starts the dev server and waits until it prints "ready".'
+  tech: |-
+    Lines such as Action toggle_spotlight, Press "ctrl+b ?", Run "make test", WaitFor text "ready" 30s and Expect agent "idle" in "build". The first failing line stops the tape, and tuios tape exec exits non-zero with the file, line and column.
+  form: |-
+    Run "make dev"
+    WaitFor text "ready" 30s
+    Press "ctrl+b n"
+  does: 'The daemon routes each command to the attached client, which runs it through its own key handling.'
+  try: 'tuios tape validate demo.tape'
+  code: [internal/tape/command.go]
+  since: a77b6809a
+- id: agent-hook
+  group: agents
+  name: 'Agent hooks'
+  kind: 'tuios agent-hook, set-agent-state'
+  short: 'An agent tells tuios what it is doing.'
+  plain: |-
+    tuios installs a small hook into each coding agent you use. Each time the agent starts work, asks a question or finishes, the hook tells tuios, and the pane's state on the rail changes at once.
+  example: 'Claude Code asks for permission to run a command. The pane turns to "needs input" and the Inbox lists the question.'
+  tech: |-
+    tuios integration install writes the harness's hook config. The harness runs tuios agent-hook with its event payload on stdin. agenthook decides what the event reports, finds the pane from the environment, and calls set-agent-state with working, needs_input, idle, done or errored and the conversation id. When no hook reports, tuios falls back to the process, the screen and the title.
+  form: '{"verb":"set-agent-state","params":{"state":"needs_input","harness":"claude-code"}}'
+  does: 'The daemon keeps one state per pane, drives the rail, the Inbox and the after-agent-state hook, and remembers the conversation id for a resume.'
+  try: 'tuios integration install claude-code'
+  code: [internal/agenthook/agenthook.go, cmd/tuios/agent_hook.go]
+  since: 89d9f4a51
+- id: agent-mail
+  group: agents
+  name: 'Agent mail'
+  kind: 'send-agent-message, read-agent-messages, ask-agent'
+  short: 'Agents leave each other messages.'
+  plain: |-
+    Agents in different panes can send each other messages and ask each other questions. What one agent reads from another is marked as data, so a message cannot give orders. Only you can answer as the person.
+  example: 'A reviewer agent mails the agent that wrote a change: "the test in parser_test.go fails".'
+  tech: |-
+    send-agent-message leaves mail for a pane by id or name, read-agent-messages takes it, and ask-agent asks and waits for the reply. Mail from another agent is fenced as data. A reply from you is marked verified.
+  form: 'tuios send-agent-message -w NAME ''TEXT'''
+  does: 'The Inbox shows mail that waits for you, and r answers it.'
+  try: 'tuios list-agents'
+  code: [internal/session/verb_mailbox.go]
+  since: c1feba38d
+- id: ask-human
+  group: agents
+  name: 'Ask the person'
+  kind: 'ask-human, answer-ask'
+  short: 'An agent asks you a question and waits.'
+  plain: |-
+    An agent can ask you a question with fixed answers. It goes to the Inbox, you pick an answer, and the agent goes on. When the agent has gone, your answer comes to it as mail.
+  example: 'An agent asks "push to main?" with the answers yes and no. You press 1 in the Inbox.'
+  tech: 'ask-human puts the question and its options in the Inbox and blocks until answer-ask answers it, or the wait ends. An answer for a caller that is gone is mailed to it.'
+  form: 'tuios ask-human ''QUESTION'' -o yes -o no'
+  does: 'Only the person can answer. An agent cannot answer for you.'
+  try: 'tuios ask-human ''Ready for lunch?'' -o yes -o no'
+  code: [internal/session/verb_protocol.go#VerbDocs]
+  since: 7ad52c1a1
+- id: mcp
+  group: agents
+  name: 'MCP server'
+  kind: 'JSON-RPC 2.0 over stdio'
+  short: 'Agents drive tuios with tools.'
+  plain: |-
+    Agents that use MCP tools can drive tuios without a shell: list panes, read output, send mail. By default the tools can look but not type into other panes.
+  example: 'An agent lists the panes in its session and reads the last lines of the test pane.'
+  tech: |-
+    tuios mcp speaks JSON-RPC 2.0 over stdio, one message per line. Each tool's input schema is generated from the verb table. Every call opens its own daemon connection and restricts it first: read_only and the caller's own session by default, --write for the tools that type, --scope all for a harness outside tuios. A daemon that does not know restrict-connection is refused.
+  form: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_keys","arguments":{...}}}'
+  does: 'The daemon, not the MCP process, holds each call to what the server was started with.'
+  try: 'tuios integration install claude-code --mcp'
+  code: [internal/mcp/server.go]
+  since: 1d15bdffc
+- id: acp
+  group: agents
+  name: 'ACP and the Codex app-server'
+  kind: 'JSON-RPC 2.0 over pipes'
+  short: 'tuios runs an agent with no screen of its own.'
+  plain: |-
+    Some agents can run with no screen, speaking a protocol instead. tuios can start such an agent and show the conversation in a pane itself, with approvals in the Inbox.
+  example: 'You start an agent headless. Its turns, tool calls and diffs show in a tuios pane, and you approve a command from the Inbox.'
+  tech: |-
+    A client for ACP, the Agent Client Protocol, versions 1 and 2, and for the Codex app-server v2 thread and turn methods. Both are JSON-RPC 2.0 over the agent's stdin and stdout, one message per line. tuios offers no file system and no terminal capability, so the agent cannot ask tuios to read, write or run anything.
+  form: '{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{...}}'
+  does: 'The pane program renders the transcript, reads prompts from the keyboard and reports state and permission requests to the daemon.'
+  try: 'echo "See tuios --skill for the headless agent commands of this build."'
+  code: [internal/agentproto/doc.go, acp]
+  spec: 'https://agentclientprotocol.com'
+  since: d99cae376
+- id: tmux-shim
+  group: agents
+  name: 'tmux command shim'
+  kind: 'tmux commands answered by tuios'
+  short: 'Tools that open tmux panes get tuios panes.'
+  plain: |-
+    Some tools open their helper panes with tmux commands. tuios can answer those commands itself, so each helper opens as a tuios pane, with its agent state on the rail.
+  example: 'Claude Code agent teams opens one pane per teammate. Each teammate shows up as a tuios pane beside you.'
+  tech: |-
+    tuios tmux-shim puts a link named tmux, pointing at the tuios binary, first on PATH, sets TMUX to name the shim and TMUX_PANE to your pane, and runs the command. Called as tmux with that TMUX, tuios answers the calls in its command table, such as new-window, send-keys and capture-pane. Any other tmux call goes to the real tmux.
+  form: 'tuios tmux-shim -- env CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude'
+  does: 'The shim is off until you run it, and it changes nothing outside the command it starts.'
+  try: 'tuios tmux-shim -- sh -c ''tmux split-window "top"'''
+  code: [internal/tmuxcompat]
+  since: 6d5531b83
+- id: rex-link
+  group: agents
+  name: 'Rex link'
+  kind: 'WebSocket, rex.control.v1'
+  short: 'tuios inside the Rex agent terminal.'
+  plain: |-
+    Rex can list tuios sessions and panes, follow workspaces and answer the tuios Inbox, without a tuios client open.
+  example: 'In Rex you see your tuios panes and answer an agent''s question from there.'
+  tech: 'Rex speaks WebSocket over a unix socket or TCP. /api/control carries JSON requests and events with the rex.control.v1 subprotocol, and /api/data carries a block''s terminal stream with rex.data.terminal.v1.'
+  form: 'GET /api/control  Sec-WebSocket-Protocol rex.control.v1'
+  does: 'tuios rex-attach covers what it needs and nothing more.'
+  try: 'tuios integration install rex'
+  code: [internal/rexclient/ws.go]
+  since: 4fd4c1bf4
+- id: host-link
+  group: machines
+  name: 'Host links over SSH'
+  kind: 'ssh, tuios stdio-proxy, 9-byte frames'
+  short: 'Panes on your other computers, in the same tuios.'
+  plain: |-
+    You can name your other computers in the config. tuios connects to them over ssh, so their panes, agents and Inbox show in your tuios as if they were local.
+  example: 'An agent runs on your desktop at home. Your laptop''s rail shows it, and you answer its question from the laptop.'
+  tech: |-
+    The local daemon is a hub that dials out. A link is an ssh child process that runs tuios stdio-proxy on the far side, and its stdio carries frames with a 9-byte header, multiplexed so one ssh connection holds the control stream and one stream per client connection. Remote daemons never dial back. Everything that comes back is bounded and never read as an instruction. A quiet link sends a heartbeat every 15 s, and bulk data has a credit window from 256 KB up to 16 MB.
+  form: |-
+    [hosts.desk]
+    addr = "me@desk.local"
+    allow = ["list", "mail"]
+  does: 'allow lists what the other machine may do here. Set transport = "trp" on a host and the same link runs over tuios:// instead of ssh, with no quiet fallback to ssh.'
+  try: 'tuios hosts'
+  code: [internal/federation/frame.go, internal/federation/link.go]
+  since: 3e0195b2e
+- id: trp
+  group: machines
+  name: 'TRP, the tuios remote protocol'
+  kind: 'QUIC, TLS 1.3, ALPN tuios/1'
+  short: 'tuios over the network, fast on a bad link.'
+  plain: |-
+    TRP connects tuios on one computer to tuios on another over the network. It keeps working on a slow or lossy link, comes back within a fraction of a second after an outage, and checks the other side's key every time.
+  example: 'You attach to your desktop from a train. The wifi drops for ten seconds. When it comes back, the session continues where it was.'
+  tech: |-
+    QUIC version 1 with TLS 1.3 and the ALPN tuios/1, datagrams on. The client knows the server's key pin before it connects: the SHA-256 of the Ed25519 key's DER SubjectPublicKeyInfo, with no certificate authority. If QUIC does not answer within 250 ms, TLS 1.3 over TCP starts in parallel with a 9-byte multiplex layer. Every stream carries frames: a varint type, a varint length (at most 1 MiB) and a protobuf body, except pane output, which is raw VT bytes. The key exchange is X25519MLKEM768. A frame type a peer does not know is skipped.
+  form: 'frame = type:varint length:varint body'
+  exchange:
+    - [">", "QUIC handshake, ALPN tuios/1, pin check"]
+    - [">", "Hello  (frame 0x08)"]
+    - ["<", "Welcome  (0x09)"]
+    - [">", "Auth: SSH key signs the TLS exporter  (0x0a)"]
+    - ["<", "AuthResult  (0x0b)"]
+    - [">", "Verb / attach stream"]
+    - ["<", "PaneOutputHeader + PaneOutput  (0x20, 0x21)"]
+  does: 'tuios server --listen starts the server. It checks each client''s SSH key against authorized_keys, or an agent token with scopes, and carries verbs, events, attaches and transfers to the daemon.'
+  try: 'tuios connect tuios://desk.local/work'
+  code: [trp/doc.go, internal/trpserver/server.go, internal/trplink/trplink.go]
+  spec: 'https://github.com/Gaurav-Gosain/tuios/blob/main/docs/protocol/TRP.md'
+  since: 0b110eca2
+- id: tuios-uri
+  group: machines
+  name: 'tuios:// addresses'
+  kind: 'URI'
+  short: 'One address for a session on any machine.'
+  plain: |-
+    A tuios:// address names a tuios session on a computer, the way https:// names a web page. Give it to tuios connect and you are in.
+  example: 'tuios connect tuios://desk.local/work attaches to the session "work" on your desktop.'
+  tech: |-
+    tuios://host[:port]/session, where the session is optional. A host of 52 base32 characters is a node id: the server's 32-byte Ed25519 public key, in lowercase with no padding. The client then reaches it through the relays and addresses it keeps for that node. A URI never names a relay. Node ids have one text form, so upper case is refused.
+  form: 'tuios://25njqamcweflpvkl73j4szahhihoc4xt3ktcgjnpaingr5yhkena/work'
+  does: 'The client derives the pin from a node id, so a node id address needs no separate pin.'
+  try: 'tuios connect tuios://localhost/main'
+  code: [internal/trpclient/pins.go#ParseURI]
+  since: 0b110eca2
+- id: transfers
+  group: machines
+  name: 'File transfers'
+  kind: 'TransferOffer, TransferChunk, bulk lane'
+  short: 'Copy files between your machines through tuios.'
+  plain: |-
+    tuios can copy files to and from your other computers over the link it already has. A big copy does not slow down your typing, because files travel in their own paced lane.
+  example: 'You copy a log file from your server to your laptop while you keep working in a pane on the server.'
+  tech: |-
+    Over TRP a transfer is TransferOffer, TransferAccept, TransferChunk and TransferEnd frames on the paced bulk lane. Over an ssh link it rides a bulk stream with its own credit window. The transfers panel shows each copy.
+  form: 'TransferOffer (0x38) -> TransferAccept (0x39) -> TransferChunk (0x3a)... -> TransferEnd (0x3b)'
+  does: 'Input and pane output go first. A transfer takes what is left.'
+  try: 'tuios cp desk:/var/log/app.log .'
+  code: [internal/trpserver/server.go, internal/session/transfer.go]
+  since: 8bb16c7e8
+- id: web
+  group: machines
+  name: 'tuios in a browser'
+  kind: 'tuios-web, sip, WebSocket'
+  short: 'Your session in a browser tab.'
+  plain: |-
+    tuios-web serves tuios in a web page. Each browser tab gets its own tuios client, attached to the same sessions as your terminal.
+  example: 'On a borrowed computer you open a browser, sign in, and see the panes you left on your desktop.'
+  tech: |-
+    tuios-web runs one tuios client per tab and streams it over a WebSocket with the sip library: terminal bytes one way, keys, mouse and resize messages the other. Sixel pictures are converted to kitty images for the browser's graphics layer. tuios-web asks for a password by default, also on localhost, because every user of the machine can reach a loopback port.
+  form: 'tuios-web --host 0.0.0.0 --auto-tls --random-password'
+  does: 'When the session, the daemon or a remote link ends, the browser shows a last message that says which one happened.'
+  try: 'tuios-web --random-password'
+  code: [cmd/tuios-web]
+  spec: 'https://github.com/Gaurav-Gosain/sip'
+  since: 71a2a5376
+- id: pair
+  group: machines
+  name: 'Pairing a phone'
+  kind: 'tuios pair, QR code, HMAC-SHA256'
+  short: 'Scan a code once, and the phone trusts this computer.'
+  plain: |-
+    tuios pair shows a QR code. The phone app scans it, and from then on the phone and the computer know each other's keys, with no password typed.
+  example: 'You run tuios pair on your laptop, scan the code with the tuios app, and see your sessions on the phone.'
+  tech: |-
+    The code holds a tuios://pair link with pairing addresses and a token. The phone POSTs {device, key, mac} to /v1/pair, where mac is HMAC-SHA256 with the token. The answer carries the ssh user, the forced command and the host key, with a MAC over them, so a machine that did not show the code cannot answer. The phone then links over ssh with a key of its own.
+  form: 'POST /v1/pair {"device": "...", "key": "ssh-ed25519 ...", "mac": "..."}'
+  does: 'The phone keeps the host key, so a later connection to another machine at that address fails.'
+  try: 'tuios pair'
+  code: [internal/pairclient/pairclient.go, cmd/tuios/pair_command.go]
+  since: 1c165d256

@@ -263,12 +263,16 @@ export function createUI(ctx) {
     if (ev.target.matches('input, textarea')) return;
     const k = ev.key;
     if (k === '?') { $('keys').hidden = !$('keys').hidden; return; }
-    if (k === 'Escape') { $('keys').hidden = true; hideDetail(); if (S.mode === 'internals') ctx.board.key(ev); return; }
-    if (k === '/') { ev.preventDefault(); if (S.mode === 'internals') { $('iq').focus(); return; } if (S.mode !== 'explore') ctx.setMode('explore'); $('q').focus(); return; }
+    const cat = ctx.cats[S.mode];
+    if (k === 'Escape') { $('keys').hidden = true; hideDetail(); if (S.mode === 'internals') ctx.board.key(ev); else if (cat) cat.key(ev); return; }
+    if (k === '/') { ev.preventDefault(); if (S.mode === 'internals') { $('iq').focus(); return; } if (cat) { cat.focusSearch(); return; } if (S.mode !== 'explore') ctx.setMode('explore'); $('q').focus(); return; }
     if (k === 'i' && S.mode !== 'internals') { ctx.setMode('internals'); return; }
+    if (k === 'p' && S.mode !== 'protocols') { ctx.setMode('protocols'); return; }
+    if (k === 'f' && S.mode !== 'speed') { ctx.setMode('speed'); return; }
     if (k === 'e' && S.mode !== 'explore') { ctx.setMode('explore'); return; }
     if ((k === 's' && S.mode === 'explore' && ev.shiftKey) || (k === 's' && S.mode !== 'explore')) { ctx.setMode('story'); return; }
     if (S.mode === 'internals') { if (ctx.board.key(ev)) ev.preventDefault(); return; }
+    if (cat) return;
     if (S.mode === 'story') {
       if (k === 'ArrowRight' || k === 'l' || k === 'PageDown') { ev.preventDefault(); ctx.goChapter(S.timeGoal < 0 ? 0 : ctx.chapterAt(S.timeGoal) + 1); }
       else if (k === 'ArrowLeft' || k === 'h' || k === 'PageUp') { ev.preventDefault(); if (S.timeGoal >= 0 && ctx.chapterAt(S.timeGoal) === 0) ctx.setTime(-1); else ctx.goChapter(ctx.chapterAt(S.timeGoal) - 1); }
@@ -295,6 +299,8 @@ export function createUI(ctx) {
   $('m-story').onclick = () => ctx.setMode('story');
   $('m-explore').onclick = () => ctx.setMode('explore');
   $('m-inside').onclick = () => ctx.setMode('internals');
+  $('m-proto').onclick = () => ctx.setMode('protocols');
+  $('m-speed').onclick = () => ctx.setMode('speed');
   $('hint').textContent = matchMedia('(pointer: coarse)').matches ? 'swipe to travel in time' : 'scroll to travel in time · ? for keys';
 
   // hero: the first screen, before the first commit
@@ -313,7 +319,9 @@ export function createUI(ctx) {
   return {
     mode(m) {
       $('m-story').setAttribute('aria-pressed', m === 'story'); $('m-explore').setAttribute('aria-pressed', m === 'explore'); $('m-inside').setAttribute('aria-pressed', m === 'internals');
-      $('story').hidden = m !== 'story'; $('explore').hidden = m !== 'explore'; $('inside').hidden = m !== 'internals'; hideDetail(); heroOn = null; heroUpdate();
+      $('m-proto').setAttribute('aria-pressed', m === 'protocols'); $('m-speed').setAttribute('aria-pressed', m === 'speed');
+      $('story').hidden = m !== 'story'; $('explore').hidden = m !== 'explore'; $('inside').hidden = m !== 'internals';
+      $('proto').hidden = m !== 'protocols'; $('speed').hidden = m !== 'speed'; hideDetail(); heroOn = null; heroUpdate();
     },
     select,
     update(force) {

@@ -25,6 +25,8 @@
     <button id="m-story" aria-pressed="true" title="Story mode (s)">story</button>
     <button id="m-explore" aria-pressed="false" title="Explore mode (e)">explore</button>
     <button id="m-inside" aria-pressed="false" title="How tuios works inside (i)" hidden>internals</button>
+    <button id="m-proto" aria-pressed="false" title="Every protocol tuios speaks (p)">protocols</button>
+    <button id="m-speed" aria-pressed="false" title="What makes tuios fast and light (f)">speed</button>
   </nav>
   <a class="try" href="https://tuios.dev/learn">try it in your browser &rarr;</a>
 </header>
@@ -86,6 +88,7 @@
     <tr><td><kbd>space</kbd></td><td>play or pause</td></tr>
     <tr><td><kbd>1</kbd>&ndash;<kbd>9</kbd></td><td>go to a chapter</td></tr>
     <tr><td><kbd>e</kbd> <kbd>s</kbd></td><td>explore or story mode</td></tr>
+    <tr><td><kbd>i</kbd> <kbd>p</kbd> <kbd>f</kbd></td><td>internals, protocols or speed</td></tr>
     <tr><td><kbd>/</kbd></td><td>search</td></tr>
     <tr><td><kbd>w</kbd> <kbd>a</kbd> <kbd>s</kbd> <kbd>d</kbd> <kbd>q</kbd> <kbd>z</kbd></td><td>move the camera in explore mode</td></tr>
     <tr><td><kbd>?</kbd></td><td>show this help</td></tr>
@@ -106,9 +109,29 @@
     <article id="ipage" class="pane" hidden></article>
   </div>
 </section>
+<section id="proto" class="cat" hidden aria-labelledby="proto-title">
+  <aside class="pane cside">
+    <div class="title"><h2 id="proto-title">protocols</h2><span class="hint">what tuios speaks</span></div>
+    <div class="in">
+      <div class="irow"><input type="search" placeholder="/ search" aria-label="Search protocols" autocomplete="off" spellcheck="false"><button class="depth" aria-pressed="false" title="Plain or expert text">plain</button></div>
+      <div class="cbody"><p class="muted">Loading.</p></div>
+    </div>
+  </aside>
+  <div class="cstage"><article class="pane cpage"></article></div>
+</section>
+<section id="speed" class="cat" hidden aria-labelledby="speed-title">
+  <aside class="pane cside">
+    <div class="title"><h2 id="speed-title">speed</h2><span class="hint">fast and light, measured</span></div>
+    <div class="in">
+      <div class="irow"><input type="search" placeholder="/ search" aria-label="Search speed" autocomplete="off" spellcheck="false"></div>
+      <div class="cbody"><p class="muted">Loading.</p></div>
+    </div>
+  </aside>
+  <div class="cstage"><article class="pane cpage"></article></div>
+</section>
 <div id="tip" role="tooltip" hidden></div>
 <main id="transcript" class="sr-only" tabindex="-1"><h1>tuios history</h1><!--TRANSCRIPT--></main>
-<noscript><style>.sr-only{position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;overflow:visible!important;padding:2rem;max-width:70ch}#world,#top,#hero,#story,#explore,#detail,#keys,#bar,.skip{display:none!important}html,body{overflow:auto!important;height:auto!important}</style></noscript>
+<noscript><style>.sr-only{position:static!important;width:auto!important;height:auto!important;clip:auto!important;white-space:normal!important;overflow:visible!important;padding:2rem;max-width:70ch}#world,#top,#hero,#story,#explore,#detail,#keys,#bar,.skip,.cat{display:none!important}html,body{overflow:auto!important;height:auto!important}</style></noscript>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>

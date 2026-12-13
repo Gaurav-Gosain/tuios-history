@@ -134,5 +134,19 @@ if (fs.existsSync(inside)) {
   };
   fs.writeFileSync(path.join(out, 'internals.json'), JSON.stringify(slim));
 }
+// the protocols and speed pages, loaded when their mode opens; scripts/protocols.py builds them
+for (const f of ['protocols.json', 'speed.json']) {
+  const d = rd(f);
+  if (!d) continue;
+  const bad = [];
+  const walk = (v, at) => {
+    if (typeof v === 'string') { if (/\[object |^undefined$|^null$/.test(v)) bad.push(at); }
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, at + '[' + i + ']'));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, at + '.' + k);
+  };
+  walk(d, f);
+  if (bad.length) throw new Error('bad text in ' + bad.join(', '));
+  fs.writeFileSync(path.join(out, f), JSON.stringify(d));
+}
 for (const f of ['people.json', 'features.json', 'growth.json']) fs.rmSync(path.join(out, f), { force: true });
 console.log('weeks', W, 'releases', core.releases.length, 'chapters', core.chapters.length, 'max day', Math.max(...days));

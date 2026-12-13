@@ -4,9 +4,12 @@ import { createC2D } from './c2d.js';
 import { createUI } from './ui.js';
 import { encode } from './glyphs.js';
 import { createBoard } from './board.js';
+import { createCatalog } from './catalog.js';
 
 const PAL = ['11111b', '181825', '1e1e2e', '313244', '45475a', '6c7086', 'cdd6f4', 'a6adc8', 'cba6f7', '89b4fa', '74c7ec', '94e2d5', 'a6e3a1', 'f9e2af', 'fab387', 'f5c2e7', 'f38ba8', 'b4befe', '89dceb'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// modes that are plain HTML pages: the 3D loop sleeps while one is open
+const PAGE_MODES = new Set(['internals', 'protocols', 'speed']);
 export const WG = 1.3; // world units per week, as weekGap in engine/scene.go
 // Tilly's line and mood (0 plain, 1 happy, 2 sleepy, 3 surprised) per chapter id.
 const TILLY = {
@@ -84,10 +87,11 @@ async function main() {
   function setTime(w, snap) { S.timeGoal = Math.max(-1, Math.min(W - 0.001, w)); if (snap || reduced) S.time = S.timeGoal; S.dirty = true; }
   function goChapter(i) { const c = core.chapters[Math.max(0, Math.min(core.chapters.length - 1, i))]; setTime(c.w0 + 0.5); }
   function setMode(m) {
+    if (S.mode !== m) { if (S.mode === 'internals') board.close(); else cats[S.mode]?.close(); }
     if (m === 'internals') board.open();
-    else if (S.mode === 'internals') board.close();
+    else cats[m]?.open();
     S.mode = m;
-    if (S.asleep && m !== 'internals') { S.asleep = false; last = performance.now(); requestAnimationFrame(tick); } document.body.className = m + (gl2 ? '' : ' nogl'); S.selected = 0; S.dirty = true;
+    if (S.asleep && !PAGE_MODES.has(m)) { S.asleep = false; last = performance.now(); requestAnimationFrame(tick); } document.body.className = m + (gl2 ? '' : ' nogl'); S.selected = 0; S.dirty = true;
     if (m === 'explore') Object.assign(S.goal, reduced ? { x: W / 2 * WG, y: 4, z: 0, dist: 60, yaw: 0, pitch: 0.02 } : { x: (W - 14) * WG, y: 2, z: -2, dist: 50, yaw: -0.8, pitch: 0.36 });
     ui.mode(m);
   }
@@ -111,7 +115,8 @@ async function main() {
     tilly3d = e.setTillyMesh(ab.byteLength) > 0; S.dirty = true;
   }).catch(() => {});
   const board = createBoard({ eng, e, str, S, $: (id) => document.getElementById(id) });
-  const ui = createUI({ S, core, panes, libs, reduced, W, WG, pickAt, setMode, goChapter, setTime, chapterAt, foldedInto, board });
+  const cats = Object.fromEntries(['protocols', 'speed'].map(k => [k, createCatalog({ kind: k, S, $: (id) => document.getElementById(id) })]));
+  const ui = createUI({ S, core, panes, libs, reduced, W, WG, pickAt, setMode, goChapter, setTime, chapterAt, foldedInto, board, cats });
 
   // story camera: a little ahead of the current week, looking back
   function storyGoal() {
@@ -142,9 +147,10 @@ async function main() {
 
   // settle snaps every animation to its goal (used for still frames)
   const settle = () => { S.time = S.timeGoal; if (S.mode === 'story') storyGoal(); Object.assign(S.cam, S.goal); S.reveal = S.mode === 'explore' || S.timeGoal < 0 ? W + 2 : S.time + 1; S.tillyX = Math.max(0, S.time) + 0.3; S.dirty = true; };
-  window.__hist = { S, core, panes, board, setMode, goChapter, setTime, ui, eng, settle, get grid() { return { cols, rows, cw, ch, dpr }; } };
+  window.__hist = { S, core, panes, board, cats, setMode, goChapter, setTime, ui, eng, settle, get grid() { return { cols, rows, cw, ch, dpr }; } };
   if (params.has('mode')) setMode(params.get('mode'));
   else if (S.inside) setMode('internals'); // the link opens the board itself
+  else if (/^#(protocols|speed)\b/.test(location.hash)) setMode(location.hash.slice(1).split('/')[0]);
   if (params.has('ch')) goChapter(+params.get('ch'));
   if (params.has('w')) setTime(+params.get('w'), true);
   if (S.mode === 'story') { storyGoal(); Object.assign(S.cam, S.goal); S.tillyX = Math.max(0, S.time); }
@@ -154,7 +160,7 @@ async function main() {
   const stats = params.has('stats') ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'stats' }) : null;
   function tick(now) {
     // the internals page is plain HTML: the 3D loop sleeps until another mode wakes it
-    if (S.mode === 'internals') { S.asleep = true; return; }
+    if (PAGE_MODES.has(S.mode)) { S.asleep = true; return; }
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (!reduced) S.t += dt;
     if (S.playing) { S.timeGoal = Math.min(W - 0.001, S.timeGoal + dt * S.playSpeed); if (S.timeGoal >= W - 0.01) S.playing = false; }
