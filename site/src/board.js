@@ -116,7 +116,7 @@ export function createBoard({ S, $ }) {
     const s = view.id && byId.get(view.id);
     if (s) { parts.push('<span class="muted">' + esc(s.layer?.name) + '</span>'); parts.push(view.k === 'system' ? '<b>' + esc(s.name) + '</b>' : sysLink(s)); }
     if (view.k === 'feature') parts.push('<b>' + esc(feats[view.i].name) + '</b>');
-    return '<nav class="crumbs" aria-label="Breadcrumb">' + parts.join(' <span class="muted">&rsaquo;</span> ') + '</nav>';
+    return '<a class="back" href="#internals">&larr; back to the map</a><nav class="crumbs" aria-label="Breadcrumb">' + parts.join(' <span class="muted">&rsaquo;</span> ') + '</nav>';
   }
 
   // the left column: every system as a chip, by layer
@@ -124,7 +124,10 @@ export function createBoard({ S, $ }) {
     if (query) return searchView();
     let h = '<p class="muted">The map shows what runs when you use tuios. Click a box or a name to read how it works.</p>';
     if (flows.some(f => f.id === 'tour')) h += '<p><a class="tour" href="#internals/flow/tour">How tuios works in 5 minutes &rsaquo;</a></p>';
-    return h + layers.filter(L => L.list.length).map(L => '<h3>' + esc(L.name) + '</h3><div class="chips">' + L.list.map(s => '<a class="chip' + (view.id === s.id && view.k !== 'flow' ? ' on' : '') + '" style="--c:var(--p' + s.col + ')" href="#internals/sys/' + esc(s.id) + '">' + esc(SHORT[s.id] || s.name) + ' <span class="muted">' + s.n + '</span></a>').join('') + '</div>').join('');
+    return h + sideChips();
+  }
+  function sideChips() {
+    return layers.filter(L => L.list.length).map(L => '<h3>' + esc(L.name) + '</h3><div class="chips">' + L.list.map(s => '<a class="chip' + (view.id === s.id && view.k !== 'flow' ? ' on' : '') + '" style="--c:var(--p' + s.col + ')" href="#internals/sys/' + esc(s.id) + '">' + esc(SHORT[s.id] || s.name) + ' <span class="muted">' + s.n + '</span></a>').join('') + '</div>').join('');
   }
 
   function searchView() {

@@ -254,6 +254,9 @@ export function createUI(ctx) {
   addEventListener('wheel', (ev) => {
     if (ev.target.closest('.pane')) return;
     ev.preventDefault();
+    // a horizontal strip (the flow list) takes the wheel and scrolls sideways
+    const hs = ev.target.closest('.flows');
+    if (hs) { const d = (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY) * (ev.deltaMode === 1 ? 16 : 1); hs.scrollLeft += d; return; }
     const dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY;
     if (S.mode === 'story') ctx.setTime(S.timeGoal + dy * 0.004);
     else S.goal.dist = Math.max(4, Math.min(140, S.goal.dist * Math.exp(dy * 0.0012)));
