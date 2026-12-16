@@ -44,6 +44,12 @@ cd site/dist && python3 -m http.server 8080
 
 Add `?stats` to the URL to see the frame rate and the engine time per frame.
 
+
+## Deploy
+
+A push to `main` that changes `site/` or `data/` runs `.github/workflows/deploy.yml`. It builds `site/dist` and deploys the Worker to history.tuios.dev. You can also start it from the Actions tab. The workflow needs the `CLOUDFLARE_API_TOKEN` secret.
+
+The workflow does not build the engine. Build `site/engine.wasm` with marmot when `engine/` changes, and commit it.
 ## Rebuild the data
 
 The scripts need the [GitHub CLI](https://cli.github.com) with a login, and a clone of tuios. Set `TUIOS_SRC` to the clone if it is not at `~/dev/tuios`.
