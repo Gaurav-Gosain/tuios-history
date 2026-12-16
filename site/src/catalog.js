@@ -46,7 +46,7 @@ export function createCatalog({ kind, S, $ }) {
   function chartHTML(c, col) {
     if (!c) return '';
     const hi = c.hi ?? c.series.length - 1, all = Math.max(...c.rows.flatMap(r => r.v));
-    let h = '<h4>' + esc(c.title) + '</h4><div class="chart" style="--c:var(--p' + col + ')">';
+    let h = '<h4>' + esc(c.title) + '</h4><div class="chart" style="--c:var(--p' + col + ');--sl:' + Math.max(...c.series.map(s => s.length)) + 'ch">';
     h += '<p class="key">' + c.series.map((s, i) => '<span class="sw' + (i === hi ? '' : ' lo') + '"></span>' + esc(s)).join(' &nbsp; ') + '</p>';
     for (const r of c.rows) {
       const top = c.scale === 'row' ? Math.max(...r.v) : all;
