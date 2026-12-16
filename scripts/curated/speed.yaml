@@ -1,6 +1,8 @@
 # What tuios does to be fast and light. Every number comes from the tuios
 # repository (docs/perf.md, the test that records it, or the internals data)
 # at the commit the site names. scripts/protocols.py checks the code refs.
+# commit is the tuios commit the code links and the since commits check against.
+commit: 44bb0dade4042c8999db0ca706ab0aadcb6c914f
 groups:
   - id: typing
     name: 'typing and drawing'
@@ -17,6 +19,10 @@ groups:
   - id: remote
     name: 'across machines'
     col: 18
+  - id: libs
+    name: 'the tuios.dev libraries'
+    col: 15
+    plain: 'tuios uses glint today. tuios does not use cell and cellstr yet. They are libraries for the next steps.'
 items:
 - id: key-to-screen
   group: typing
@@ -69,9 +75,14 @@ items:
   how: 'guios2 is a rewrite of the desktop app on MyGo 1.0, with a store and a layout engine. It ships as its own command beside the current app.'
   number: '0.05 /s'
   label: 'wakeups while idle, against 4.2 /s for the current desktop app'
-  measured: 'Idle wakeup count of each app over the same idle window, as reported when guios2 landed.'
+  measured: 'Idle wakeup count of each app over the same idle window, as reported when guios2 landed. On Linux, guios2 uses the CPU renderer by default, because the Vulkan driver threads woke about 227 times a second with no frame to draw.'
   code: [cmd/guios2]
-  since: 2026-12
+  since: fcffd9b04
+  chart:
+    title: 'wakeups per second while idle, lower is better'
+    series: ['current app', 'guios2']
+    rows:
+      - {name: 'idle', v: [4.2, 0.05], u: '/s'}
 - id: trp-idle
   group: idle
   name: 'A remote session that rests'
@@ -82,7 +93,7 @@ items:
   label: 'context switches per second of an idle remote client (far side 96.2 to 22.3)'
   measured: 'e2e/tui/wanbench idle profile, 60 s with an idle shell on a 50 ms link. TestTRPHoldCost over 600 s took a held session from 5.2 to 0.5 switches per second.'
   code: [internal/trplink/trplink.go]
-  since: 2026-12
+  since: 90b4fb9bd
 - id: pane-frames
   group: floods
   name: 'A flood is sent as frames'
@@ -105,6 +116,24 @@ items:
   measured: 'go test -bench PTYOutputChunk -benchmem ./internal/session on an i7-10700 with other jobs running.'
   code: [internal/session/session.go]
   since: 2026-08
+- id: flood-garbage
+  group: floods
+  name: 'Less garbage under a flood'
+  feel: 'A pane that prints without a stop costs the daemon much less memory work.'
+  how: |-
+    The daemon reads pane output into pooled 16 KiB buffers. When no client takes the raw bytes, only the emulator holds a read. The buffer then goes back to the pool after the emulator writes it. Before, each read made a new slice, and that was most of the garbage of a flood.
+  number: '839 to 260 MB'
+  label: 'allocated by the daemon in 20 s of output flood (garbage collections 114 to 31 or less)'
+  measured: 'A 20 s flood workload, with a heap profile and a GC trace of the daemon before and after the change. Runs after the change allocated 250 to 303 MB and ran 28 to 31 collections. CPU and wakeups did not move past the 20% noise rule.'
+  code: [internal/session/session.go#readOutput]
+  since: c6d382dc4
+  chart:
+    title: 'daemon cost of 20 s of output flood, lower is better'
+    series: ['before', 'after']
+    scale: row
+    rows:
+      - {name: 'allocated', v: [839, 260], u: 'MB'}
+      - {name: 'collections', v: [114, 31]}
 - id: vt-speed
   group: floods
   name: 'A fast emulator in every pane'
@@ -122,11 +151,16 @@ items:
   feel: 'Big histories and full-screen programs take little memory, and give it back when they exit.'
   how: |-
     A cell is a 32-bit rune, a 16-bit style index, a width byte and a flag byte. Styles, links and grapheme clusters live once in shared tables, and the cells of the screen and the history sit in one slab.
-  number: '8 bytes'
-  label: 'per cell on screen and in history, about 14 times smaller than the cell it replaced'
-  measured: 'The cell struct in vt/compact_cell.go. Tests measure that the memory of a full-screen program comes back when it exits.'
+  number: '112 to 8 bytes'
+  label: 'per cell on screen and in history'
+  measured: 'The size of each cell struct. The old cell held a string, three colour interfaces, a link of two strings and an int, 112 bytes. The new cell is in vt/compact_cell.go. Tests measure that the memory of a full-screen program comes back when it exits.'
   code: [vt/compact_cell.go#cell]
-  since: 2026-12
+  since: 4110ae5c3
+  chart:
+    title: 'bytes per cell, lower is better'
+    series: ['before', 'after']
+    rows:
+      - {name: 'one cell', v: [112, 8], u: 'B'}
 - id: gob-codec
   group: memory
   name: 'One encoder per message type'
@@ -135,9 +169,31 @@ items:
     The daemon and each client keep one gob encoder and decoder per message type and reuse them. A new one for each message had to describe the types again every time. The bytes on the wire stay the same, so every version still talks to every other.
   number: '669 to 63 µs'
   label: 'decode of a 20-window state push (encode 262 to 40 µs)'
-  measured: 'Benchmark of the state push before and after the change, as recorded when it landed.'
+  measured: 'Benchmark of the state push before and after the change, as recorded when it landed. The payload bytes are the bytes a new encoder writes, and the session tests replay the wire data of each release against the current code.'
   code: [internal/session/gob_prefix.go#gobPrefixFor]
-  since: 2026-12
+  since: cbc15745c
+  chart:
+    title: 'µs for a 20-window state push, lower is better'
+    series: ['before', 'after']
+    rows:
+      - {name: 'encode', v: [262, 40], u: 'µs'}
+      - {name: 'decode', v: [669, 63], u: 'µs'}
+- id: frame-decode
+  group: memory
+  name: 'A pane frame decodes in 3 allocations'
+  feel: 'A pane that floods draws smoothly in your client, with little work for the garbage collector.'
+  how: |-
+    gob numbers its types in the order a process first uses them. The daemon and the client number them differently, so every pane frame from the daemon made a new decoder and read the type definitions again. The kept decoder now learns the definitions that the peer sends, and keeps up to four learned decoders per type.
+  number: '695 to 3'
+  label: 'allocations to decode one pane frame from the daemon'
+  measured: 'TestGobPrefixLearnsPeerDefinitions starts a second process, takes a frame from it and counts the allocations of the decode. A profile of the flood workload no longer shows the definition scan under the client frame handler.'
+  code: [internal/session/gob_prefix_peer_test.go#TestGobPrefixLearnsPeerDefinitions]
+  since: 2b3eccf08
+  chart:
+    title: 'allocations to decode one pane frame, lower is better'
+    series: ['before', 'after']
+    rows:
+      - {name: 'one frame', v: [695, 3]}
 - id: caught-up
   group: memory
   name: 'A workspace switch sends only what is new'
@@ -190,7 +246,7 @@ items:
   label: 'recovery after a 10 s outage on a 50 ms link (48 outages took 107 to 156 ms)'
   measured: 'e2e/tui/wanbench outage profile, time from the end of the outage to the output of a command typed during it.'
   code: [internal/trplink/trplink.go]
-  since: 2026-12
+  since: 2ebd47551
 - id: trp-connect
   group: remote
   name: 'Two round trips fewer to connect'
@@ -200,7 +256,14 @@ items:
   label: 'round trips to the first screen (475 to 334 ms median on a 50 ms link)'
   measured: 'A QUIC trace (qlog) of one connect, and the median of 4 connects in e2e/tui/wanbench.'
   code: [internal/trpclient]
-  since: 2026-12
+  since: f36029c2c
+  chart:
+    title: 'to the first remote screen on a 50 ms link, lower is better'
+    series: ['before', 'after']
+    scale: row
+    rows:
+      - {name: 'round trips', v: [6, 4]}
+      - {name: 'median time', v: [475, 334], u: 'ms'}
 - id: trp-host
   group: remote
   name: 'Linked machines up in 212 ms'
@@ -208,9 +271,14 @@ items:
   how: 'With transport = "trp", a host link runs over QUIC. Each stream gets its own QUIC stream, so one slow stream does not hold up the others on a lossy network. The link checks the pinned key and signs in with your ssh keys.'
   number: '872 to 212 ms'
   label: 'until a linked machine shows as up, over a 50 ms link'
-  measured: 'Time until a linked machine shows as up on a 50 ms link, as recorded when the TRP host link landed: 872 ms before it, 212 ms over TRP.'
+  measured: 'HOSTS=1 e2e/tui/wanbench times a host link over ssh and over TRP on a 50 ms link, from the start of the near daemon to the host up. The link over ssh took 872 ms, and the link over TRP took 212 ms.'
   code: [internal/federation/link.go]
-  since: 2026-12
+  since: 06f107470
+  chart:
+    title: 'ms until a linked machine shows as up, lower is better'
+    series: ['ssh', 'tuios://']
+    rows:
+      - {name: '50 ms link', v: [872, 212], u: 'ms'}
 - id: predict
   group: remote
   name: 'Letters show before the round trip'
@@ -221,12 +289,99 @@ items:
   label: 'key to screen at a prompt, p50, on a 50 ms link'
   measured: 'e2e/tui/wanbench, 100 keys, tuios connect without and with prediction (trp and trp-predict).'
   code: [internal/trpclient/predict.go#showPredictions]
-  since: 2026-12
+  since: 57f131c3e
+- id: glint-line
+  group: libs
+  name: 'Code coloured with no allocation'
+  feel: 'Diffs, reviews, quick look and code blocks colour as fast as you scroll.'
+  how: |-
+    glint is the syntax highlighter of tuios. It scans one line at a time from a small saved state, with no regular expressions. After an edit, it scans again from the changed line and stops when the state at a line start is the same as before. A line in steady state makes no allocation.
+
+    glint has 115 languages. On 11 main languages it agrees with tree-sitter on 97.3% of bytes, against 78.2% for chroma, the highlighter it replaced.
+  number: '56,829 to 156 ns'
+  label: 'to colour one line of Go, chroma to glint, 0 allocations a line'
+  measured: 'A per-line benchmark on the test files of crayon, a line-based highlighter that gave glint its main ideas. All three highlighters ran in the same run, on one core of an i7-10700 at a load of about 7. Each number is the median of 6 runs. The glint bench module holds the speed benchmark and the accuracy check against tree-sitter.'
+  code: [glint/glint.go#Line, glint/bench/cmp_test.go#BenchmarkEngines, glint/bench/cmp_test.go#TestAccuracy]
+  since: e52252953
+  chart:
+    title: 'ns to colour one line, lower is better'
+    series: ['glint', 'crayon']
+    hi: 0
+    rows:
+      - {name: 'Go', v: [156, 141], note: 'chroma 56,829'}
+      - {name: 'Rust', v: [111, 131], note: 'chroma 46,503'}
+      - {name: 'Python', v: [76, 107], note: 'chroma 33,980'}
+      - {name: 'JavaScript', v: [117, 161], note: 'chroma 29,950'}
+      - {name: 'TypeScript', v: [107, 151], note: 'chroma 31,073'}
+      - {name: 'Bash', v: [41, 66], note: 'chroma 6,147'}
+      - {name: 'JSON', v: [61, 97], note: 'chroma 18,772'}
+      - {name: 'YAML', v: [45, 73], note: 'chroma 13,408'}
+      - {name: 'TOML', v: [40, 90], note: 'chroma 11,780'}
+      - {name: 'Markdown', v: [48, 64], note: 'chroma 64,136'}
+- id: glint-size
+  group: libs
+  name: 'A small highlighter'
+  feel: 'tuios stays small, and code in many languages does not grow its memory.'
+  how: |-
+    Each language is data in a static table on a few shared scanners, with no package init code. The keyword tables are a compact perfect hash, built in a few tries at first use. The default build of tuios no longer links chroma or its regular expression engine.
+  number: '918 to 305 KB'
+  label: 'stripped size of the highlighter with all its languages, chroma to glint (heap after first use of 10 languages: 1,044 to 24 KB)'
+  measured: 'The stripped size of each highlighter with every language it ships, and the heap kept after the first use of ten languages, in the glint comparison of 2026-12-16. The move to glint took 598,016 bytes off the tuios binary for linux/amd64, measured with just size.'
+  code: [glint/bench/README.md]
+  since: e52252953
+  chart:
+    title: 'size and memory, lower is better'
+    series: ['chroma', 'crayon', 'glint']
+    scale: row
+    rows:
+      - {name: 'binary', v: [918, 530, 305], u: 'KB', note: 'crayon about 530'}
+      - {name: 'heap', v: [1044, 73, 24], u: 'KB'}
+- id: cell-frames
+  group: libs
+  name: 'A frame painted 9 to 19 times faster'
+  feel: 'tuios does not use this library yet. With it, a frame can cost much less CPU.'
+  how: |-
+    tuios.dev/cell keeps a screen as 8-byte cells with a shared style table, as the tuios emulator does. Its encoder compares each frame with the last one and writes the fewest bytes for the change. It makes no allocation in a steady frame.
+  number: '1,402 to 158 µs'
+  label: 'to paint a full 207x55 redraw, Ultraviolet to tuios.dev/cell (a spinner frame: 833 to 43.4 µs)'
+  measured: 'go test -bench Frame -benchmem -count 8 in cell/bench, the fastest of 8 runs on a shared 16-core Linux machine. Ultraviolet runs with full-screen mode, scroll optimization and the TrueColor profile. TestFramesAgree replays the output of both painters through the tuios emulator and checks that the screens are the same.'
+  code: [cell/BENCH.md, cell/bench/frames_test.go#BenchmarkFrame, cell/bench/frames_test.go#TestFramesAgree]
+  since: 60b1e9ee4
+  chart:
+    title: 'µs to paint one frame, lower is better'
+    series: ['Ultraviolet', 'cell']
+    scale: row
+    rows:
+      - {name: 'full redraw', v: [1402, 158], u: 'µs'}
+      - {name: 'spinner', v: [833, 43.4], u: 'µs'}
+      - {name: 'scrolling log', v: [289, 15.6], u: 'µs'}
+      - {name: 'palette open', v: [780, 66.0], u: 'µs'}
+- id: cellstr-width
+  group: libs
+  name: 'Text measured in one pass'
+  feel: 'tuios does not use this library yet. With it, text cut to fit keeps its colours and whole characters, at a lower cost.'
+  how: |-
+    tuios.dev/cellstr measures, cuts and wraps terminal text in one pass. Escape sequences have no width and stay in the result, so a cut string still closes its colours and links. Printable ASCII takes a fast path that checks eight bytes at a time.
+  number: '2,310 to 37.8 ns'
+  label: 'to measure 120 bytes of ASCII, x/ansi StringWidth to cellstr.Width, 0 allocations'
+  measured: 'go test -bench Width -benchmem -count 8 in cell/bench, the fastest of 8 runs. TestWidthParity compares cellstr.Width with x/ansi StringWidth on 2,677,919 strings, and no string differs.'
+  code: [cellstr/README.md, cell/bench/cut_test.go#BenchmarkWidth, cell/bench/parity_test.go#TestWidthParity]
+  since: 0cd41b4dc
+  chart:
+    title: 'ns to measure the width of a string, lower is better'
+    series: ['x/ansi', 'cellstr']
+    scale: row
+    rows:
+      - {name: 'ASCII, 120 bytes', v: [2310, 37.8], u: 'ns'}
+      - {name: 'SGR-heavy', v: [4213, 640], u: 'ns'}
+      - {name: 'CJK and emoji', v: [3581, 3324], u: 'ns'}
+      - {name: 'short, fits', v: [180, 7.1], u: 'ns'}
 measure: |-
-  Every number here comes from a test or benchmark in the tuios repository, and docs/perf.md records the method next to it.
+  Every number here comes from a test or benchmark in the tuios repository. docs/perf.md, or the bench notes of a library, records the method next to it.
 
   - Latency is quoted as p50 and p99, never as a mean. Quantiles are nearest rank, so a quoted p99 is a key that really happened.
   - Before and after are taken back to back on the same machine, in the same quiet window, by checking the old code out and running the same harness. Numbers taken under load are not compared with numbers taken without it.
   - Allocations and byte counts are exact. Times taken on a shared machine are directional, and benchstat gives the spread.
   - Idle cost is counted in context switches and in an execution trace of every goroutine that woke. The idle test fails a build that wakes.
   - Remote numbers come from a link emulator between two network namespaces, with set delay, loss and rate.
+  - Library numbers come from the bench module of each library. A library and the code it is compared with run in the same run, on the same machine.
