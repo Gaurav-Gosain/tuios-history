@@ -360,6 +360,20 @@ body.protocols #world, body.protocols #bar, body.speed #world, body.speed #bar {
 .cat .bignum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 8px 0 6px; padding: 8px 12px; background: var(--mantle); border-left: 2px solid var(--c); }
 .cat .bignum b { color: var(--c); font-size: 28px; }
 .cat .bignum span { color: var(--sub); }
+.cat .chart { background: var(--mantle); border-left: 2px solid var(--c); padding: 6px 12px 8px; margin: 4px 0 10px; max-width: 100ch; }
+.cat .chart .key { color: var(--sub); font-size: 12px; margin: 0 0 4px; }
+.cat .chart .key .sw { background: var(--c); }
+.cat .chart .key .sw.lo { background: var(--s1); }
+.cat .chart .crow { padding: 3px 0; border-top: 1px solid var(--s0); }
+.cat .chart .crow:first-of-type { border-top: 0; }
+.cat .chart .rn { display: block; color: var(--text); font-size: 12px; }
+.cat .chart .rn i { font-style: normal; color: var(--o0); margin-left: 10px; }
+.cat .chart .bar { display: grid; grid-template-columns: 12ch 1fr 11ch; align-items: center; gap: 8px; height: 16px; font-size: 12px; }
+.cat .chart .bar .s, .cat .chart .bar .v { color: var(--o0); }
+.cat .chart .bar .v { text-align: right; }
+.cat .chart .bar .b > span { display: block; height: 8px; background: var(--s1); }
+.cat .chart .bar.on .b > span { background: var(--c); }
+.cat .chart .bar.on .s, .cat .chart .bar.on .v { color: var(--text); }
 .cat .life { border-left: 2px solid var(--green); background: var(--mantle); padding: 6px 12px; margin: 8px 0; }
 .cat .life b { color: var(--green); font-weight: normal; display: block; }
 .cat .life p { margin: 0; }
@@ -385,6 +399,7 @@ body.protocols #world, body.protocols #bar, body.speed #world, body.speed #bar {
   .cat.paged .cside { display: none; }
   .cat .cgrid { grid-template-columns: 1fr; }
   .cat .chead img { width: 36px; height: 36px; }
+  .cat .chart .bar { grid-template-columns: 9ch 1fr 9ch; }
 }
 #inside a.back { display: inline-block; margin-bottom: 10px; padding: 2px 10px; border: 1px solid var(--peach); color: var(--peach); text-decoration: none; background: var(--mantle); }
 #inside a.back:hover { background: var(--peach); color: var(--base); }

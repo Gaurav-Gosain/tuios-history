@@ -36,11 +36,26 @@ export function createCatalog({ kind, S, $ }) {
   const codeLinks = (cs) => (cs || []).map(c => '<a href="' + ghLink(c) + '" target="_blank" rel="noopener"><code>' + esc(c.path) + (c.line ? ':' + c.line : '') + '</code></a>' + (c.sym ? ' <span class="muted">' + esc(c.sym) + '</span>' : '')).join('<br>');
   const sinceText = (s) => {
     if (!s) return '';
-    if (s.month) return 'Measured in ' + esc(s.month) + '.';
-    const c = '<a href="' + GH + '/commit/' + esc(s.commit) + '" target="_blank" rel="noopener"><code>' + esc(s.commit) + '</code></a>';
+    if (s.month) return 'Measured in ' + esc(s.month) + '.';    const c = '<a href="' + GH + '/commit/' + esc(s.commit) + '" target="_blank" rel="noopener"><code>' + esc(s.commit) + '</code></a>';
     if (s.start) return 'From the start. The first commit is from ' + esc(s.date) + ' (' + c + ').';
     return esc(s.date) + ', ' + c + ' <span class="muted">' + esc(s.subject) + '</span>' + (s.release ? '<br>First in ' + esc(s.release) + '.' : '');
   };
+  // a speed chart: one bar per series in each row, scaled to the row or to the
+  // whole chart; the highlighted series takes the group colour
+  const nfmt = (v) => v >= 1000 ? Math.round(v).toLocaleString('en-US') : String(+v.toPrecision(3));
+  function chartHTML(c, col) {
+    if (!c) return '';
+    const hi = c.hi ?? c.series.length - 1, all = Math.max(...c.rows.flatMap(r => r.v));
+    let h = '<h4>' + esc(c.title) + '</h4><div class="chart" style="--c:var(--p' + col + ')">';
+    h += '<p class="key">' + c.series.map((s, i) => '<span class="sw' + (i === hi ? '' : ' lo') + '"></span>' + esc(s)).join(' &nbsp; ') + '</p>';
+    for (const r of c.rows) {
+      const top = c.scale === 'row' ? Math.max(...r.v) : all;
+      h += '<div class="crow"><span class="rn">' + esc(r.name) + (r.note ? '<i>' + esc(r.note) + '</i>' : '') + '</span>';
+      h += r.v.map((v, i) => '<span class="bar' + (i === hi ? ' on' : '') + '"><span class="s">' + esc(c.series[i]) + '</span><span class="b"><span style="width:' + Math.max(0.5, 100 * v / top).toFixed(2) + '%"></span></span><span class="v">' + nfmt(v) + (r.u ? ' ' + esc(r.u) : '') + '</span></span>').join('');
+      h += '</div>';
+    }
+    return h + '</div>';
+  }
   const hashFor = (id) => '#' + kind + (id ? '/' + encodeURIComponent(id) : '');
   const parse = (h) => { const p = h.replace(/^#/, '').split('/').map(decodeURIComponent); return p[0] === kind ? { id: byId.has(p[1]) ? p[1] : null } : null; };
   const match = (it, s) => [it.name, it.kind, it.short, it.plain, it.tech, it.form, it.feel, it.how, it.label, it.number].join(' ').toLowerCase().includes(s);
@@ -113,6 +128,7 @@ export function createCatalog({ kind, S, $ }) {
     if (kind === 'speed') {
       h += '<h2 class="sys" style="--c:var(--p' + g.col + ')">' + esc(it.name) + '</h2>';
       h += '<div class="bignum" style="--c:var(--p' + g.col + ')"><b>' + esc(it.number) + '</b><span>' + esc(it.label) + '</span></div>';
+      h += chartHTML(it.chart, g.col);
       h += '<h4>what you feel</h4>' + para(it.feel) + '<h4>how it works</h4>' + para(it.how) + '<h4>how it was measured</h4>' + para(it.measured);
       h += '<h4>code</h4><p>' + codeLinks(it.code) + '</p><h4>when</h4><p>' + sinceText(it.since) + '</p>';
       return h + neighbours(it);
